@@ -53,6 +53,7 @@ try {
 const PAYWALL_DOMAINS = new Set([
   'deadline.com', 'variety.com', 'thewrap.com', 'hollywoodreporter.com',
   'ft.com', 'wsj.com', 'nytimes.com', 'thetimes.co.uk', 'telegraph.co.uk',
+  'thebritishblacklist.co.uk', 'indiewire.com', 'sinemafocus.com',
 ]);
 
 // ─── Truncation detection ───────────────────────────────────────────────────
@@ -95,9 +96,11 @@ function isTruncatedContent(content, url) {
   // length-gated version of this rule.
   // Trailing markdown emphasis (*italic.* / _foo._) is not a truncation signal —
   // check the punctuation inside it.
-  const trimmed = text.replace(/\s+$/, '').replace(/[*_]+$/, '');
+  // Greedily strip any trailing whitespace and markdown emphasis markers in one pass.
+  // Handles patterns like "...**\n\n**" (copyright footers) that otherwise look mid-sentence.
+  const trimmed = text.replace(/[\s*_]+$/, '');
   const lastChar = trimmed.slice(-1);
-  const terminal = /[.!?\u2026)\]"'\u201d\u2019\u00bb\u300d\u300f]/;   // . ! ? … ) ] " ' ” ’ » 」 』
+  const terminal = /[.!?\u2026)\]"'\u201d\u2019\u00bb\u300d\u300f>;]/;   // . ! ? … ) ] " ' ” ’ » 」 』
   if (!terminal.test(lastChar)) return true;
 
   return false;
@@ -1725,9 +1728,15 @@ async function enrichWithPlaywright(forceVerifyIds = []) {
   // ── Phase A: Enrich pending/thin news articles ─────────────────────────
   console.log('\n🎭 Playwright enrichment — pending & thin news articles...');
   const allNews = await supabaseGet('news', 'select=id,title,content,url,image_url,status,enriched_at,enrich_attempts,is_truncated&order=id.desc&limit=200');
+  // Also fetch ALL truncated articles regardless of age so older rows are never skipped
+  // by the 200-row window. Merge and deduplicate by id.
+  const truncatedNews = await supabaseGet('news', 'select=id,title,content,url,image_url,status,enriched_at,enrich_attempts,is_truncated&is_truncated=eq.true&enrich_attempts=lt.3&order=id.desc');
+  const allNewsMap = new Map(allNews.map(n => [n.id, n]));
+  for (const n of truncatedNews) { if (!allNewsMap.has(n.id)) allNewsMap.set(n.id, n); }
+  const allNewsMerged = [...allNewsMap.values()];
   // Enrich anything unsealed OR flagged truncated (give truncated rows another chance even
   // after enriched_at is set, until they're recovered or hit MAX_ENRICH_ATTEMPTS).
-  const thinNews = allNews.filter(n => n.url && (
+  const thinNews = allNewsMerged.filter(n => n.url && (
     !n.enriched_at ||
     n.is_truncated === true
   ) && (
@@ -1754,7 +1763,10 @@ async function enrichWithPlaywright(forceVerifyIds = []) {
       // snapshot, which usually captured the full pre-paywall article.
       const _domain = (extractDomain(item.url) || '').replace(/^www\./, '');
       const _thin = !scraped.articleContent || scraped.articleContent.length < 600;
-      if (_thin && PAYWALL_DOMAINS.has(_domain)) {
+      // Also trigger Wayback when the row was already flagged truncated — even if the current
+      // scrape returned substantial text, it may still end mid-sentence and Wayback may have
+      // the full pre-paywall version.
+      if ((_thin || item.is_truncated) && PAYWALL_DOMAINS.has(_domain)) {
         try {
           const availRes = await nativeFetch(
             `https://archive.org/wayback/available?url=${encodeURIComponent(item.url)}`,
