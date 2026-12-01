@@ -11,13 +11,16 @@ export function extractDomain(url) {
 // Domains that are never real film opportunities (false-positive sources).
 // Source of truth: scanner_config.json → exclude_domains.list. Call setExcludeDomains(config)
 // once after loading the config. Matches the domain and its parent domain.
-let EXCLUDE_DOMAINS = new Set();
+let EXCLUDE_DOMAINS = null;
 export function setExcludeDomains(scannerConfig) {
   EXCLUDE_DOMAINS = new Set(
     (scannerConfig?.exclude_domains?.list || []).map(d => d.toLowerCase().replace(/^www\./, ''))
   );
 }
 export function isExcludedDomain(url) {
+  if (EXCLUDE_DOMAINS === null) {
+    throw new Error('isExcludedDomain called before setExcludeDomains(config) — load scanner_config.json first');
+  }
   const d = extractDomain(url);
   if (!d) return false;
   return EXCLUDE_DOMAINS.has(d) || EXCLUDE_DOMAINS.has(d.replace(/^[^.]+\./, ''));
