@@ -441,6 +441,68 @@ export function buildOppRecord({ item, scraped, decision, focus, registry, now =
   };
 }
 
+// ─── URL dedup + rejected-URL memory ─────────────────────────────────────────
+
+export const REJECTED_URL_CAP = 500;
+
+// normalizeUrl'd "Apply:" URLs of every existing opportunity row (any status, incl. rejected/closed).
+export function collectKnownUrls(rows) {
+  const out = new Set();
+  for (const r of rows || []) {
+    const u = r?.['Apply:'];
+    if (u) out.add(normalizeUrl(u));
+  }
+  return out;
+}
+
+// Newest-last merge, deduped, capped to the most recent `cap` entries.
+export function mergeRejectedUrls(previous, added, cap = REJECTED_URL_CAP) {
+  const seen = new Set();
+  const merged = [];
+  for (const u of [...(previous || []), ...(added || [])].map(x => normalizeUrl(x)).filter(Boolean)) {
+    if (seen.has(u)) { merged.splice(merged.indexOf(u), 1); }
+    seen.add(u);
+    merged.push(u);
+  }
+  return merged.slice(-cap);
+}
+
+// Reads counts.rejectedUrls from the last 10 discover runs. A missing table is "no memory";
+// any other read error is returned so the caller can record it in skippedSources.
+export async function loadRejectedMemory(db) {
+  try {
+    const rows = await db.get('scanner_runs', 'select=counts&job=eq.discover&order=started_at.desc&limit=10');
+    const set = new Set();
+    for (const r of [...(rows || [])].reverse()) for (const u of r?.counts?.rejectedUrls || []) set.add(normalizeUrl(u));
+    return { urls: set, error: null };
+  } catch (err) {
+    if (/ 404 | PGRST205|does not exist|relation .* not found/i.test(err.message)) return { urls: new Set(), error: null };
+    return { urls: new Set(), error: err.message };
+  }
+}
+
+// Pre-insert screening up to and including the classifier. Returns
+// { ok:true, pageText, cls } or { ok:false, reason, kind:'reject'|'dead'|'known', rejectUrl }.
+// Known-rejected URLs are skipped before any page fetch or Claude call.
+export async function screenCandidate(item, deps) {
+  const { rejectedSet = new Set(), validateUrl: validate = validateUrl, fetchPageText: fetchText = fetchPageText, callClaude } = deps;
+  if (!item.url) return { ok: false, kind: 'reject', reason: 'no URL', rejectUrl: null };
+  const key = normalizeUrl(item.url);
+  if (rejectedSet.has(key)) return { ok: false, kind: 'known', reason: 'previously rejected URL', rejectUrl: null };
+  if (!(await validate(item.url))) return { ok: false, kind: 'dead', reason: 'dead URL', rejectUrl: key };
+  if (isPlatformDomain(extractDomain(item.url))) return { ok: false, kind: 'reject', reason: 'platform domain — not an application page', rejectUrl: key };
+  if (isExcludedDomain(item.url)) return { ok: false, kind: 'reject', reason: 'excluded domain — false-positive source', rejectUrl: key };
+  if (item.source === 'Web Search' && isNewsArticleUrl(item.url)) return { ok: false, kind: 'reject', reason: 'news article URL from web search', rejectUrl: key };
+  const pageText = await fetchText(item.url);
+  if (!pageText) return { ok: false, kind: 'reject', reason: 'page unreadable / bot-blocked — cannot classify', rejectUrl: key };
+  const cls = await classifyCandidate({ title: item.title, snippet: item.snippet, pageText, url: item.url }, { callClaude });
+  if (!cls.isOpportunity) {
+    const why = cls.fields._isActualOpportunity === false ? 'not an opportunity — blog/list/directory' : 'rejected by classifier (no film/media focus, or unparseable)';
+    return { ok: false, kind: 'reject', reason: why, rejectUrl: key };
+  }
+  return { ok: true, pageText, cls };
+}
+
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -464,9 +526,13 @@ async function main() {
   const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0 };
 
   console.log('\n📦 Loading existing data...');
-  const opps = await db.getAll('opportunities', 'select=title');
+  const opps = await db.getAll('opportunities', 'select=title,"Apply:"');
   const news = await db.getAll('news', 'select=title,url');
   const oppTitles = new Set(opps.map(o => o.title.toLowerCase().trim()));
+  const oppUrls = collectKnownUrls(opps);
+  const memory = await loadRejectedMemory(db);
+  if (memory.error) skippedSources.push(`scanner_runs rejected-URL memory unreadable: ${memory.error}`);
+  const newRejected = [];
   const newsTitles = new Set(news.map(n => n.title.toLowerCase().trim()));
   const newsUrls = new Set(news.filter(n => n.url).map(n => normalizeUrl(n.url)));
   console.log(`   ${oppTitles.size} opportunities, ${newsTitles.size} news articles in DB`);
@@ -515,7 +581,7 @@ async function main() {
   const candidates = [];
   for (const item of collected) {
     if (isDuplicate(item.title, oppTitles) || isDuplicate(item.title, newsTitles)) continue;
-    if (item.url && newsUrls.has(normalizeUrl(item.url))) continue;
+    if (item.url && (newsUrls.has(normalizeUrl(item.url)) || oppUrls.has(normalizeUrl(item.url)))) continue;
     const key = item.title.toLowerCase().trim();
     const urlKey = item.url ? normalizeUrl(item.url) : null;
     if (seenTitles.has(key) || (urlKey && seenUrls.has(urlKey))) continue;
@@ -532,22 +598,14 @@ async function main() {
   for (const item of batch) {
     counts.processed++;
     const tag = item.title.slice(0, 55);
-    if (!item.url) { console.log(`  ✗ SKIP (no URL): ${tag}`); counts.rejected++; continue; }
-    if (!(await validateUrl(item.url))) { console.log(`  ✗ SKIP (dead URL): ${tag} — ${item.url}`); counts.dead_url++; continue; }
-    if (isPlatformDomain(extractDomain(item.url))) { console.log(`  ✗ SKIP (platform domain — not an application page): ${tag}`); counts.rejected++; continue; }
-    if (isExcludedDomain(item.url)) { console.log(`  ✗ SKIP (excluded domain — false-positive source): ${tag}`); counts.rejected++; continue; }
-    if (item.source === 'Web Search' && isNewsArticleUrl(item.url)) { console.log(`  ✗ SKIP (news article URL from web search): ${tag}`); counts.rejected++; continue; }
-
-    const pageText = await fetchPageText(item.url);
-    if (!pageText) { console.log(`  ✗ SKIP (page unreadable / bot-blocked — cannot classify): ${tag}`); counts.rejected++; continue; }
-
-    const cls = await classifyCandidate({ title: item.title, snippet: item.snippet, pageText, url: item.url }, { callClaude });
-    if (!cls.isOpportunity) {
-      const why = cls.fields._isActualOpportunity === false ? 'not an opportunity — blog/list/directory' : 'rejected by classifier (no film/media focus, or unparseable)';
-      console.log(`  ✗ SKIP (${why}): ${tag}`);
-      counts.rejected++;
+    const screen = await screenCandidate(item, { rejectedSet: memory.urls, callClaude });
+    if (!screen.ok) {
+      console.log(`  ✗ SKIP (${screen.reason}): ${tag}`);
+      if (screen.kind === 'dead') counts.dead_url++; else counts.rejected++;
+      if (screen.rejectUrl) newRejected.push(screen.rejectUrl);
       continue;
     }
+    const { pageText, cls } = screen;
 
     const scraped = mergeFields(regexExtractFields(pageText), {
       ...(detectCountry(pageText) ? { _detectedCountry: detectCountry(pageText) } : {}),
@@ -560,7 +618,7 @@ async function main() {
     const combinedText = `${item.title} ${item.snippet || ''} ${scraped.description || ''}`;
     const africa = cls.africa && isAfricaRelevant(combinedText, item.source);
     const focus = deriveFocus({ africa, ai: cls.ai });
-    if (focus === null) { console.log(`  ✗ SKIP (not Africa-relevant): ${tag}`); counts.rejected++; continue; }
+    if (focus === null) { console.log(`  ✗ SKIP (not Africa-relevant): ${tag}`); counts.rejected++; newRejected.push(normalizeUrl(item.url)); continue; }
 
     const decision = decideStatus(item, scraped);
     const logo = (!dryRun) ? await fetchLogoForUrl(item.url) : null;
@@ -591,7 +649,8 @@ async function main() {
 
   if (!dryRun) {
     try {
-      await recordRun(db, { job: 'discover', startedAt, finishedAt: new Date().toISOString(), ok: true, counts, skippedSources });
+      const recorded = { ...counts, rejectedUrls: mergeRejectedUrls([...memory.urls], newRejected) };
+      await recordRun(db, { job: 'discover', startedAt, finishedAt: new Date().toISOString(), ok: true, counts: recorded, skippedSources });
     } catch (err) {
       console.log(`  ✗ Could not record scanner_runs row: ${err.message}`);
     }
