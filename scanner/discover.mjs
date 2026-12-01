@@ -1,0 +1,621 @@
+/**
+ * FRA opportunity discovery job.
+ *
+ * Collects opportunity candidates (Gmail newsletters, web search, key organisation pages),
+ * runs dedup -> relevance gate -> page fetch -> focus classifier, and inserts survivors as
+ * `pending` (or `unverified` / `needs_enrichment` per the anti-invention rail) with `focus`
+ * and `next_check_at = now` when the registry migration has been applied.
+ *
+ * Usage:
+ *   node scanner/discover.mjs                 # live: inserts, records scanner_runs, emails admin
+ *   node scanner/discover.mjs --dry-run       # no Supabase writes, no email, no logo downloads
+ *   node scanner/discover.mjs --limit=10      # process at most 10 candidates after collection
+ *
+ * Needs .env.local (or process.env): NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
+ * ANTHROPIC_API_KEY; optional GMAIL_*, RESEND_API_KEY.
+ */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadScannerConfig } from './lib/config.mjs';
+import { createDb, hasRegistryColumns, loadEnv, recordRun } from './lib/db.mjs';
+import { isDuplicate, isJunkTitle, hasOpportunitySignal, normalizeUrl } from './lib/dedup.mjs';
+import {
+  extractDomain, setExcludeDomains, isExcludedDomain, isNonCanonicalSource, isNewsArticleUrl,
+  detectCountry, detectGeoScope, isAfricaRelevant, regexExtractFields, parseDeadlineToDate,
+} from './lib/extract.mjs';
+import { classifyCandidate, makeAnthropicCaller } from './lib/classify.mjs';
+import { deriveFocus } from './lib/focus.mjs';
+
+const nativeFetch = globalThis.fetch;
+const UA = 'Mozilla/5.0 FRA-Scanner/1.0';
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+// ─── Small helpers ───────────────────────────────────────────────────────────
+
+export function parseArgs(argv) {
+  const limitArg = argv.find(a => a.startsWith('--limit='));
+  const limit = limitArg ? parseInt(limitArg.split('=')[1], 10) : null;
+  return { dryRun: argv.includes('--dry-run'), limit: Number.isFinite(limit) && limit > 0 ? limit : null };
+}
+
+function decodeEntities(str) {
+  if (!str) return str;
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&rsquo;/g, '’').replace(/&lsquo;/g, '‘').replace(/&rdquo;/g, '”').replace(/&ldquo;/g, '“')
+    .replace(/&mdash;/g, '—').replace(/&ndash;/g, '–').replace(/&hellip;/g, '…').replace(/&nbsp;/g, ' ');
+}
+
+const PLATFORM_DOMAINS = new Set([
+  'lnkd.in', 'linkedin.com', 'facebook.com', 'fb.com', 'filmfreeway.com',
+  'forms.gle', 'docs.google.com', 'airtable.com', 'bit.ly', 't.co',
+  'tinyurl.com', 'ow.ly', 'youtube.com', 'youtu.be', 'twitter.com',
+  'x.com', 'instagram.com', 'eventbrite.com', 'submittable.com',
+]);
+const isPlatformDomain = (d) => !!d && (PLATFORM_DOMAINS.has(d) || PLATFORM_DOMAINS.has(d.replace(/^[^.]+\./, '')));
+
+async function validateUrl(url) {
+  if (!url) return false;
+  try {
+    const res = await nativeFetch(url, { method: 'HEAD', headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10000), redirect: 'follow' });
+    return res.ok || res.status === 405;
+  } catch { return false; }
+}
+
+// ─── Logo / OG image (never called in dry-run) ───────────────────────────────
+
+const LOGOS_DIR = join(process.cwd(), 'public', 'logos');
+
+async function fetchLogoForUrl(url) {
+  const domain = extractDomain(url);
+  if (!domain || isPlatformDomain(domain)) return null;
+  const localPath = `/logos/${domain}.png`;
+  const localFile = join(LOGOS_DIR, `${domain}.png`);
+  if (existsSync(localFile)) return localPath;
+  try {
+    const res = await nativeFetch(`https://www.google.com/s2/favicons?domain=${domain}&sz=128`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 200) return null;
+    if (!existsSync(LOGOS_DIR)) mkdirSync(LOGOS_DIR, { recursive: true });
+    writeFileSync(localFile, buf);
+    return localPath;
+  } catch { return null; }
+}
+
+async function fetchOgImageForUrl(url) {
+  const domain = extractDomain(url);
+  if (!domain || isPlatformDomain(domain)) return null;
+  try {
+    let u = url.trim();
+    if (!u.startsWith('http')) u = 'https://' + u;
+    const res = await nativeFetch(u, { headers: { 'User-Agent': UA, Accept: 'text/html' }, signal: AbortSignal.timeout(10000), redirect: 'follow' });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const patterns = [
+      /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
+      /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i,
+    ];
+    for (const p of patterns) {
+      const m = html.match(p);
+      if (m && m[1] && m[1].length > 15 && !m[1].includes('placeholder')) return m[1].startsWith('http') ? m[1] : new URL(m[1], u).href;
+    }
+    return null;
+  } catch { return null; }
+}
+
+// ─── Page fetch (text for the classifier + regex fields) ─────────────────────
+
+async function fetchPageText(url) {
+  if (!url) return '';
+  try {
+    const res = await nativeFetch(url, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(12000), redirect: 'follow' });
+    if (!res.ok) return '';
+    const html = await res.text();
+    const text = html
+      .replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<[^>]+>/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 6000);
+    // Bot/challenge pages carry no opportunity content.
+    if (/verif(y|ying) you are|cloudflare|just a moment|enable javascript|browser check/i.test(text.slice(0, 300))) return '';
+    return text;
+  } catch { return ''; }
+}
+
+// ─── Source: Gmail ───────────────────────────────────────────────────────────
+
+function decodeBase64Url(data) {
+  return data ? Buffer.from(data.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf-8') : '';
+}
+
+function extractEmailBody(payload) {
+  if (!payload) return '';
+  if (payload.body?.data) return decodeBase64Url(payload.body.data);
+  if (!payload.parts) return '';
+  let htmlPart = null, textPart = null;
+  for (const part of payload.parts) {
+    if (part.mimeType === 'text/plain' && part.body?.data) textPart = part;
+    if (part.mimeType === 'text/html' && part.body?.data) htmlPart = part;
+    if (part.mimeType?.startsWith('multipart/')) {
+      const nested = extractEmailBody(part);
+      if (nested) return nested;
+    }
+  }
+  if (textPart) return decodeBase64Url(textPart.body.data);
+  if (htmlPart) {
+    return decodeBase64Url(htmlPart.body.data)
+      .replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<[^>]+>/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  }
+  return '';
+}
+
+async function claudeExtractOpportunitiesFromEmail(apiKey, subject, from, body) {
+  if (!apiKey || !body || body.length < 80) return [];
+  const prompt = `Extract all film and media opportunities from this email newsletter.
+
+From: ${from}
+Subject: ${subject}
+
+Email content:
+${body.slice(0, 5500)}
+
+Return ONLY a valid JSON array — no markdown, no explanation. Each object:
+{
+  "title": "specific, descriptive title",
+  "description": "2–3 sentence plain-English description of what this is",
+  "url": "direct apply/read-more URL if present, else null",
+  "deadline": "deadline date string, 'Rolling', or null",
+  "eligibility": "who can apply, else null",
+  "benefits": "what is offered/awarded, else null",
+  "category": "Funds & Grants | Labs & Fellowships | Festivals | Markets & Pitching | Training | Distribution"
+}
+
+Rules:
+- Only include opportunities relevant to African filmmakers or to AI / creative technology in film and media
+- Opportunities: grants, labs, residencies, fellowships, festivals with open calls, pitching forums
+- Skip news items, unsubscribe links, footers, generic promotional copy
+- Return [] if nothing relevant
+- Maximum 6 items per email`;
+  try {
+    const res = await nativeFetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const m = (data.content?.[0]?.text?.trim() || '').match(/\[[\s\S]*\]/);
+    return m ? JSON.parse(m[0]) : [];
+  } catch { return []; }
+}
+
+// Returns { items, skipped } — failures are reported, not swallowed.
+async function scanGmail(env, config, apiKey) {
+  const items = [];
+  const skipped = [];
+  const refresh = env.GMAIL_REFRESH_TOKEN;
+  const secret = env.GMAIL_CLIENT_SECRET || '';
+  const clientId = env.GMAIL_CLIENT_ID || '812435843656-v79h346736tin3v5qrun7espa1ooe5r3.apps.googleusercontent.com';
+  if (!refresh || !secret) {
+    skipped.push('gmail: GMAIL_REFRESH_TOKEN / GMAIL_CLIENT_SECRET not configured');
+    return { items, skipped };
+  }
+  let token;
+  try {
+    const res = await nativeFetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: clientId, client_secret: secret, refresh_token: refresh, grant_type: 'refresh_token' }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await res.json();
+    if (data.error) {
+      skipped.push(`gmail: token refresh failed (${data.error_description || data.error})`);
+      return { items, skipped };
+    }
+    token = data.access_token;
+  } catch (err) {
+    skipped.push(`gmail: token refresh error (${err.message})`);
+    return { items, skipped };
+  }
+
+  const api = async (endpoint, params) => {
+    const qs = new URLSearchParams(params).toString();
+    const res = await nativeFetch(`https://gmail.googleapis.com/gmail/v1/users/me/${endpoint}?${qs}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  };
+
+  const senders = [
+    ...config.sources.gmail.senders.filter(s => s.status === 'active'),
+    ...config.sources.gmail.subjects.filter(s => s.status === 'active'),
+  ];
+  for (const sender of senders) {
+    try {
+      const result = await api('messages', { q: `${sender.query} is:unread newer_than:2d`, maxResults: '5' });
+      const messages = result?.messages || [];
+      if (!messages.length) { console.log(`  · ${sender.name}: no new messages`); continue; }
+      console.log(`  ✓ ${sender.name}: ${messages.length} unread`);
+      for (const msg of messages.slice(0, 3)) {
+        const full = await api(`messages/${msg.id}`, { format: 'full' });
+        if (!full?.payload) continue;
+        const hdrs = {};
+        for (const h of full.payload.headers || []) hdrs[h.name] = h.value;
+        const body = extractEmailBody(full.payload);
+        if (!body || body.length <= 80) continue;
+        const leads = await claudeExtractOpportunitiesFromEmail(apiKey, hdrs['Subject'] || 'Untitled', hdrs['From'] || '', body);
+        for (const lead of leads) {
+          if (!lead?.title) continue;
+          items.push({
+            title: lead.title, url: lead.url || null, snippet: lead.description || '', source: sender.name, type: 'opportunity',
+            _emailDeadline: lead.deadline || null, _emailEligibility: lead.eligibility || null,
+            _emailBenefits: lead.benefits || null, _emailCategory: lead.category || null,
+          });
+        }
+        console.log(`    → ${sender.name}: ${leads.length} lead(s) extracted`);
+      }
+    } catch (err) {
+      skipped.push(`gmail:${sender.name}: ${err.message}`);
+      console.log(`  ⚠ ${sender.name}: ${err.message}`);
+    }
+  }
+  return { items, skipped };
+}
+
+// ─── Source: web search ──────────────────────────────────────────────────────
+
+async function webSearch(query) {
+  const items = [];
+  try {
+    const res = await nativeFetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) return { items, error: `HTTP ${res.status}` };
+    const html = await res.text();
+    const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      const url = decodeURIComponent(m[1].replace(/.*uddg=/, '').replace(/&.*/, ''));
+      const title = decodeEntities(m[2].replace(/<[^>]+>/g, '').trim());
+      const snippet = decodeEntities(m[3].replace(/<[^>]+>/g, '').trim());
+      if (title && url) items.push({ title, url, snippet, source: 'Web Search', type: 'opportunity' });
+    }
+    console.log(`  ✓ "${query.slice(0, 40)}": ${items.length} results`);
+    return { items };
+  } catch (err) {
+    console.log(`  ✗ "${query.slice(0, 40)}": ${err.message}`);
+    return { items, error: err.message };
+  }
+}
+
+// ─── Source: key organisation pages ──────────────────────────────────────────
+
+function extractLinksFromHtml(html, page) {
+  const items = [];
+  const selectorPattern = new RegExp(page.selector, 'i');
+  const linkRegex = /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = linkRegex.exec(html)) !== null) {
+    const text = decodeEntities(m[2].replace(/<[^>]+>/g, '').trim());
+    if (!text || text.length < 10 || text.length > 200) continue;
+    if (!selectorPattern.test(text)) continue;
+    if (isJunkTitle(text)) continue;
+    let fullUrl;
+    try { fullUrl = m[1].startsWith('http') ? m[1] : new URL(m[1], page.url).href; } catch { continue; }
+    items.push({ title: text, url: fullUrl, snippet: `Found on ${page.name} website`, source: page.name, type: 'opportunity' });
+  }
+  return items;
+}
+
+async function scanKeyPages(config) {
+  const pages = config.sources.org_pages.filter(p => p.status === 'active')
+    .map(p => ({ name: p.name, url: p.url, selector: p.keywords.join('|') }));
+  const items = [];
+  const failed = [];
+  for (const page of pages) {
+    try {
+      const res = await nativeFetch(page.url, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(15000), redirect: 'follow' });
+      if (!res.ok) { console.log(`  ⚠ ${page.name}: HTTP ${res.status}`); failed.push(page); continue; }
+      items.push(...extractLinksFromHtml(await res.text(), page));
+      console.log(`  ✓ ${page.name}: scanned`);
+    } catch (err) {
+      console.log(`  ⚠ ${page.name}: ${err.message.slice(0, 50)}`);
+      failed.push(page);
+    }
+  }
+  // Retry blocked pages with Playwright when available.
+  const skipped = [];
+  if (failed.length) {
+    let chromium;
+    try { ({ chromium } = await import('playwright')); } catch { chromium = null; }
+    if (!chromium) {
+      for (const p of failed) skipped.push(`org_page:${p.name}: fetch failed, Playwright unavailable`);
+    } else {
+      const browser = await chromium.launch({ headless: true });
+      const context = await browser.newContext({ userAgent: BROWSER_UA, viewport: { width: 1920, height: 1080 } });
+      for (const page of failed) {
+        let pw;
+        try {
+          pw = await context.newPage();
+          await pw.goto(page.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+          await pw.waitForTimeout(3000);
+          const found = extractLinksFromHtml(await pw.content(), page);
+          items.push(...found);
+          console.log(`  ✓ ${page.name}: scanned via Playwright (${found.length} links)`);
+        } catch (err) {
+          skipped.push(`org_page:${page.name}: ${err.message.slice(0, 80)}`);
+          console.log(`  ✗ ${page.name}: Playwright also failed`);
+        } finally { if (pw) await pw.close().catch(() => {}); }
+      }
+      await browser.close();
+    }
+  }
+  return { items, skipped };
+}
+
+// ─── Relevance gate ──────────────────────────────────────────────────────────
+
+export function makeRelevanceFilter(config) {
+  const kws = Object.values(config.relevance_keywords).flat().map(k => k.toLowerCase());
+  const min = config.filters?.min_keyword_matches ?? 2;
+  return (text) => {
+    if (!text) return false;
+    const lower = text.toLowerCase();
+    let score = 0;
+    for (const kw of kws) if (lower.includes(kw)) score++;
+    return score >= min;
+  };
+}
+
+// ─── Record building (mirrors the monolith insert shape) ────────────────────
+
+const isReal = v => v && v !== 'TBC' && v !== 'To be confirmed';
+
+// Pure: merge regex + classifier fields. false/undefined semantics preserved — only
+// undefined, '' and 'TBC' are treated as "no data"; a literal false survives.
+export function mergeFields(regexFields, geoFields, classified) {
+  const merged = { ...regexFields, ...geoFields };
+  for (const [key, val] of Object.entries(classified)) {
+    if (val !== undefined && val !== '' && val !== 'TBC') merged[key] = val;
+  }
+  return merged;
+}
+
+// Pure: anti-invention rail + schema-completeness gate -> { status, reviewReason }.
+export function decideStatus(item, scraped) {
+  const deadlineVal = scraped['Next Deadline'] || item._emailDeadline;
+  const hasRealDeadline = isReal(deadlineVal);
+  const coreValues = [
+    deadlineVal,
+    scraped['Who Can Apply / Eligibility'] || item._emailEligibility,
+    scraped['What Do You Get If Selected?'] || item._emailBenefits,
+    scraped['What to Submit'],
+  ];
+  const coreFilled = coreValues.filter(isReal).length;
+  // Anti-invention rail: only a canonical page that Claude positively confirmed AND whose deadline
+  // came from the page may enter the review queue as 'pending'; everything else is quarantined.
+  const canonicalSource = !isNonCanonicalSource(item.url);
+  const pageCorroborated = canonicalSource && scraped._isActualOpportunity === true && isReal(scraped['Next Deadline']);
+  if (!pageCorroborated) {
+    return {
+      status: 'unverified', coreFilled, hasRealDeadline, deadlineVal,
+      reviewReason: canonicalSource
+        ? 'unverified source — confirm a real apply/source page exists before publishing'
+        : 'unverified source — only a shortener/social link (no canonical apply page); resolve before publishing',
+    };
+  }
+  return { status: (hasRealDeadline && coreFilled >= 3) ? 'pending' : 'needs_enrichment', coreFilled, hasRealDeadline, deadlineVal, reviewReason: null };
+}
+
+export function buildOppRecord({ item, scraped, decision, focus, registry, now = new Date(), logo = null, ogImage = null }) {
+  const insDeadlineDate = decision.hasRealDeadline ? parseDeadlineToDate(decision.deadlineVal, now) : null;
+  return {
+    title: decodeEntities(item.title),
+    'What Is It?': scraped.description || decodeEntities(item.snippet || item._emailBenefits || '') || 'Discovered via automated scan — needs review.',
+    'For Films or Series?': scraped['For Films or Series?'] || 'TBC',
+    'What Do You Get If Selected?': scraped['What Do You Get If Selected?'] || item._emailBenefits || 'TBC',
+    'Cost': scraped['Cost'] || 'TBC',
+    'Next Deadline': scraped['Next Deadline'] || item._emailDeadline || 'TBC',
+    'Apply:': item.url || '',
+    'Who Can Apply / Eligibility': scraped['Who Can Apply / Eligibility'] || item._emailEligibility || 'TBC',
+    'What to Submit': scraped['What to Submit'] || 'TBC',
+    'Strongest Submission Tips': scraped['Strongest Submission Tips'] || '',
+    'CALENDAR REMINDER:': scraped['CALENDAR REMINDER:'] || '',
+    status: decision.status,
+    ...(decision.reviewReason ? { review_reason: decision.reviewReason } : {}),
+    votes: 0,
+    application_status: 'open',
+    ...(scraped.category || item._emailCategory ? { category: scraped.category || item._emailCategory } : {}),
+    ...(scraped._africaRelevance ? { africa_relevance: scraped._africaRelevance } : {}),
+    ...(scraped._geoScope ? { geo_scope: scraped._geoScope } : {}),
+    ...(insDeadlineDate ? { deadline_date: insDeadlineDate, cycle_history: [{ deadline: insDeadlineDate, recorded_at: now.toISOString(), source: 'insert' }] } : {}),
+    ...(logo ? { logo } : {}),
+    ...(ogImage ? { og_image_url: ogImage } : {}),
+    ...(registry ? { focus, next_check_at: now.toISOString() } : {}),
+  };
+}
+
+// ─── Main ────────────────────────────────────────────────────────────────────
+
+async function main() {
+  const { dryRun, limit } = parseArgs(process.argv.slice(2));
+  const startedAt = new Date().toISOString();
+  const env = loadEnv();
+  const config = loadScannerConfig(join(process.cwd(), 'scanner_config.json'));
+  setExcludeDomains(config);
+  const isRelevant = makeRelevanceFilter(config);
+
+  if (!env.NEXT_PUBLIC_SUPABASE_URL || !(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SERVICE_KEY)) throw new Error('Missing Supabase env vars');
+  if (!env.ANTHROPIC_API_KEY) throw new Error('Missing ANTHROPIC_API_KEY (needed for the focus classifier)');
+  const db = createDb(env);
+  const callClaude = makeAnthropicCaller(env.ANTHROPIC_API_KEY);
+  const registry = await hasRegistryColumns(db);
+
+  console.log(`\n🎬 FRA Opportunity Discovery — ${startedAt.slice(0, 10)}`);
+  console.log(`   Mode: ${dryRun ? 'DRY RUN (no writes, no email, no logo downloads)' : 'LIVE'}${limit ? `, limit ${limit}` : ''}; registry columns: ${registry ? 'yes' : 'no (focus/next_check_at not written)'}`);
+
+  const skippedSources = [];
+  const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0 };
+
+  console.log('\n📦 Loading existing data...');
+  const opps = await db.getAll('opportunities', 'select=title');
+  const news = await db.getAll('news', 'select=title,url');
+  const oppTitles = new Set(opps.map(o => o.title.toLowerCase().trim()));
+  const newsTitles = new Set(news.map(n => n.title.toLowerCase().trim()));
+  const newsUrls = new Set(news.filter(n => n.url).map(n => normalizeUrl(n.url)));
+  console.log(`   ${oppTitles.size} opportunities, ${newsTitles.size} news articles in DB`);
+
+  const collected = [];
+
+  console.log('\n📧 Scanning Gmail...');
+  const gm = await scanGmail(env, config, env.ANTHROPIC_API_KEY);
+  skippedSources.push(...gm.skipped);
+  collected.push(...gm.items);
+
+  console.log('\n🔍 Searching web for opportunities...');
+  const activeQueries = config.sources.web_search.queries.filter(q => q.status === 'active').map(q => q.q);
+  let emptyQueries = 0;
+  const searchErrors = [];
+  for (const q of activeQueries) {
+    const { items, error } = await webSearch(q);
+    if (error) { searchErrors.push(`"${q.slice(0, 40)}": ${error}`); }
+    else if (items.length === 0) emptyQueries++;
+    for (const item of items) {
+      if (isJunkTitle(item.title)) continue;
+      if (!hasOpportunitySignal(item.title, item.snippet)) continue;
+      if (!isRelevant(`${item.title} ${item.snippet || ''}`)) continue;
+      collected.push(item);
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+
+  if (searchErrors.length > 0) {
+    skippedSources.push(`web_search: ${searchErrors.length}/${activeQueries.length} queries failed (e.g. ${searchErrors[0]})`);
+  }
+  if (emptyQueries > 0) {
+    skippedSources.push(`web_search: ${emptyQueries}/${activeQueries.length} queries returned no parseable results (search engine likely rate-limiting or blocking automated requests)`);
+  }
+
+  console.log('\n🌐 Checking key organisation pages...');
+  const kp = await scanKeyPages(config);
+  skippedSources.push(...kp.skipped);
+  collected.push(...kp.items);
+
+  counts.collected = collected.length;
+
+  // Dedup against DB and within this run (title + URL).
+  const seenTitles = new Set();
+  const seenUrls = new Set();
+  const candidates = [];
+  for (const item of collected) {
+    if (isDuplicate(item.title, oppTitles) || isDuplicate(item.title, newsTitles)) continue;
+    if (item.url && newsUrls.has(normalizeUrl(item.url))) continue;
+    const key = item.title.toLowerCase().trim();
+    const urlKey = item.url ? normalizeUrl(item.url) : null;
+    if (seenTitles.has(key) || (urlKey && seenUrls.has(urlKey))) continue;
+    seenTitles.add(key);
+    if (urlKey) seenUrls.add(urlKey);
+    candidates.push(item);
+  }
+  counts.candidates = candidates.length;
+
+  const batch = candidates.slice(0, limit ?? 15);
+  console.log(`\n🎯 ${collected.length} collected, ${candidates.length} after dedup; processing ${batch.length}`);
+  const wouldInsert = [];
+
+  for (const item of batch) {
+    counts.processed++;
+    const tag = item.title.slice(0, 55);
+    if (!item.url) { console.log(`  ✗ SKIP (no URL): ${tag}`); counts.rejected++; continue; }
+    if (!(await validateUrl(item.url))) { console.log(`  ✗ SKIP (dead URL): ${tag} — ${item.url}`); counts.dead_url++; continue; }
+    if (isPlatformDomain(extractDomain(item.url))) { console.log(`  ✗ SKIP (platform domain — not an application page): ${tag}`); counts.rejected++; continue; }
+    if (isExcludedDomain(item.url)) { console.log(`  ✗ SKIP (excluded domain — false-positive source): ${tag}`); counts.rejected++; continue; }
+    if (item.source === 'Web Search' && isNewsArticleUrl(item.url)) { console.log(`  ✗ SKIP (news article URL from web search): ${tag}`); counts.rejected++; continue; }
+
+    const pageText = await fetchPageText(item.url);
+    if (!pageText) { console.log(`  ✗ SKIP (page unreadable / bot-blocked — cannot classify): ${tag}`); counts.rejected++; continue; }
+
+    const cls = await classifyCandidate({ title: item.title, snippet: item.snippet, pageText, url: item.url }, { callClaude });
+    if (!cls.isOpportunity) {
+      const why = cls.fields._isActualOpportunity === false ? 'not an opportunity — blog/list/directory' : 'rejected by classifier (no film/media focus, or unparseable)';
+      console.log(`  ✗ SKIP (${why}): ${tag}`);
+      counts.rejected++;
+      continue;
+    }
+
+    const scraped = mergeFields(regexExtractFields(pageText), {
+      ...(detectCountry(pageText) ? { _detectedCountry: detectCountry(pageText) } : {}),
+      ...(detectGeoScope(pageText) ? { _geoScope: detectGeoScope(pageText) } : {}),
+    }, cls.fields);
+    const enrichedFields = Object.entries(scraped).filter(([k, v]) => !k.startsWith('_') && v && v !== 'TBC').length;
+
+    // Africa-relevance gate (shipped fix): the classifier's africa flag must be corroborated by the
+    // keyword check; otherwise an Africa claim is dropped, leaving AI-only or rejecting.
+    const combinedText = `${item.title} ${item.snippet || ''} ${scraped.description || ''}`;
+    const africa = cls.africa && isAfricaRelevant(combinedText, item.source);
+    const focus = deriveFocus({ africa, ai: cls.ai });
+    if (focus === null) { console.log(`  ✗ SKIP (not Africa-relevant): ${tag}`); counts.rejected++; continue; }
+
+    const decision = decideStatus(item, scraped);
+    const logo = (!dryRun) ? await fetchLogoForUrl(item.url) : null;
+    const ogImage = (!dryRun) ? await fetchOgImageForUrl(item.url) : null;
+    const record = buildOppRecord({ item, scraped, decision, focus, registry, logo, ogImage });
+    const extras = [`focus ${focus}`, `${decision.coreFilled}/4 core`, enrichedFields > 0 && `${enrichedFields} fields`, `status ${decision.status}`, `deadline ${record['Next Deadline']}`].filter(Boolean).join(', ');
+
+    if (dryRun) {
+      console.log(`  [DRY] Would insert opp: ${decodeEntities(item.title).slice(0, 55)} (${extras}) <${item.url}>`);
+      counts.would_insert++;
+      wouldInsert.push({ title: record.title, url: item.url, focus, status: decision.status, deadline: record['Next Deadline'] });
+    } else {
+      try {
+        await db.insert('opportunities', record);
+        console.log(`  ✓ Inserted: ${tag} (${extras})`);
+        counts.inserted++;
+      } catch (err) {
+        console.log(`  ✗ Failed: ${tag} — ${err.message}`);
+        counts.failed++;
+      }
+    }
+  }
+
+  console.log('\n' + '─'.repeat(60));
+  console.log(`📊 DISCOVERY SUMMARY — ${JSON.stringify(counts)}`);
+  if (skippedSources.length) console.log(`   Skipped sources (${skippedSources.length}):\n   - ${skippedSources.join('\n   - ')}`);
+  console.log('─'.repeat(60));
+
+  if (!dryRun) {
+    try {
+      await recordRun(db, { job: 'discover', startedAt, finishedAt: new Date().toISOString(), ok: true, counts, skippedSources });
+    } catch (err) {
+      console.log(`  ✗ Could not record scanner_runs row: ${err.message}`);
+    }
+    if (counts.inserted > 0 && env.RESEND_API_KEY) {
+      const siteUrl = env.NEXT_PUBLIC_SITE_URL || 'https://film-resource-africa.com';
+      try {
+        const r = await nativeFetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            from: 'Film Resource Africa <hello@film-resource-africa.com>',
+            to: ['hello@film-resource-africa.com'],
+            subject: `FRA Discovery: ${counts.inserted} new — ${startedAt.slice(0, 10)}`,
+            html: `<p><strong>${counts.inserted} new opportunity lead(s)</strong> added — <a href="${siteUrl}/admin">review in admin</a>.</p>${skippedSources.length ? `<p>Skipped sources: ${skippedSources.length}</p>` : ''}`,
+          }),
+        });
+        console.log(r.ok ? '  ✓ Admin summary sent' : `  ✗ Email failed: ${r.status}`);
+      } catch (err) { console.log(`  ✗ Email error: ${err.message}`); }
+    }
+  }
+  console.log('\n✅ Discovery complete.\n');
+}
+
+import { fileURLToPath } from 'node:url';
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch(err => { console.error('Fatal error:', err); process.exit(1); });
+}
