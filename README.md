@@ -46,7 +46,7 @@ scan_opportunities.mjs   # News pipeline (legacy monolith, --news-only --enrich)
 
 ## Content Pipeline
 
-Opportunities are managed as a registry: the `opportunities` table, with a `focus` tag (`africa` | `ai` | `both`) and per-row monitoring fields (`next_check_at`, `check_fail_count`, `health`). Three jobs in `scanner/` run on GitHub Actions: `discover.mjs` (adds new candidates as `pending`), `monitor.mjs` (re-checks due rows) and `report.mjs` (weekly health report). News still comes from `scan_opportunities.mjs --news-only --enrich` (`daily-scan.yml`), which uses Playwright enrichment. See `docs/superpowers/specs/2026-12-01-opportunity-registry-design.md`.
+Opportunities are managed as a registry: the `opportunities` table, with a `focus` tag (`africa` | `ai` | `both`) and per-row monitoring fields (`next_check_at`, `check_fail_count`, `health`). Three jobs in `scanner/` run on GitHub Actions (none uses Anthropic: rules-only classifier, Brave Search for web search, Gmail parked): `discover.mjs` (adds new candidates as `pending`), `monitor.mjs` (re-checks due rows) and `report.mjs` (weekly health report). News still comes from `scan_opportunities.mjs --news-only --enrich` (`daily-scan.yml`), which uses Playwright enrichment. See `docs/superpowers/specs/2026-12-01-opportunity-registry-design.md`.
 
 ```bash
 node scanner/discover.mjs [--dry-run] [--limit=n]
@@ -129,7 +129,7 @@ If Playwright isn't installed, the enrichment step is silently skipped and the s
 | Source | Inserts as | Enrichment |
 |---|---|---|
 | RSS feeds (AFP, Sinema Focus, etc.) | News (`industry_news`, published) | Playwright scrapes full article body |
-| Web search (Anthropic web_search tool) | Opportunities (`pending`) | Playwright fills deadline/eligibility/format |
+| Web search (Brave Search API, `BRAVE_SEARCH_API_KEY`) | Opportunities (`pending`) | Playwright fills deadline/eligibility/format |
 | Key org pages | Opportunities (`pending`) | Same as above |
 | Gmail newsletters | Email leads (logged) | Manual review |
 
