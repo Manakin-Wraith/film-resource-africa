@@ -355,9 +355,11 @@ export function addCycle(history, deadlineDate, source, now = new Date()) {
 }
 
 // True when fetched page text is empty/too short or is a bot-challenge page.
+// Challenge / bot-wall wording in the first 300 characters (pattern only, no length rule).
+export const looksBlockedText = (pageText) =>
+  /verif(y|ying) you are|cloudflare|just a moment|enable javascript|are you a robot/i.test(String(pageText || '').slice(0, 300));
 export function looksBlocked(pageText) {
-  return !pageText || pageText.length < 120 ||
-    /verif(y|ying) you are|cloudflare|just a moment|enable javascript|are you a robot/i.test(pageText.slice(0, 300));
+  return !pageText || pageText.length < 120 || looksBlockedText(pageText);
 }
 
 // Normalise page-derived deadline text before it is written to a published row: strip markup and
