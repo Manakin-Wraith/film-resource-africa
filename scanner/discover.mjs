@@ -306,6 +306,21 @@ export function buildWebSearchRequest(query, { model = WEB_SEARCH_MODEL, maxUses
   };
 }
 
+// Words from a URL path ("/apply-film-grant-2027" -> "apply film grant 2027"): web_search results carry no
+// snippet, so the path is the extra evidence the signal/relevance gates get beyond the title.
+export function urlPathWords(url) {
+  try {
+    const path = decodeURIComponent(new URL(url).pathname);
+    return path.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  } catch { return ''; }
+}
+
+// Text the signal/relevance gates see for a lead: title + snippet, plus URL path words for web-search leads.
+export function gateText(item) {
+  const extra = item.source === 'Web Search' ? urlPathWords(item.url) : '';
+  return { title: item.title, snippet: [item.snippet, extra].filter(Boolean).join(' ') };
+}
+
 // Turns a Messages API response carrying web_search_tool_result blocks into lead items.
 // Returns { items, error }: error is set only when no result could be read and a search/API error occurred.
 export function parseWebSearchResponse(data) {
@@ -324,7 +339,7 @@ export function parseWebSearchResponse(data) {
     if (b?.type !== 'web_search_tool_result') continue;
     if (!Array.isArray(b.content)) { errorCode = errorCode || b.content?.error_code || 'unknown_error'; continue; }
     for (const r of b.content) {
-      if (r?.type !== 'web_search_result' || !r.url || !r.title) continue;
+      if (r?.type !== 'web_search_result' || !r.url || !r.title || !/^https?:\/\//i.test(r.url)) continue;
       const key = urlKey(r.url);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -647,7 +662,7 @@ async function main() {
   console.log(`   Mode: ${dryRun ? 'DRY RUN (no writes, no email, no logo downloads)' : 'LIVE'}${limit ? `, limit ${limit}` : ''}; registry columns: ${registry ? 'yes' : 'no (focus/next_check_at not written)'}`);
 
   const skippedSources = [];
-  const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0, classified: 0, classifier_errors: 0 };
+  const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0, classified: 0, classifier_errors: 0, filtered_by_signal: 0 };
 
   console.log('\n📦 Loading existing data...');
   const opps = await db.getAll('opportunities', 'select=title,"Apply:"');
@@ -682,13 +697,14 @@ async function main() {
     else if (items.length === 0) emptyQueries++;
     for (const item of items) {
       if (isJunkTitle(item.title)) continue;
-      if (!hasOpportunitySignal(item.title, item.snippet)) continue;
-      if (!isRelevant(`${item.title} ${item.snippet || ''}`)) continue;
+      const g = gateText(item);
+      if (!hasOpportunitySignal(g.title, g.snippet) || !isRelevant(`${g.title} ${g.snippet}`)) { counts.filtered_by_signal++; continue; }
       collected.push(item);
     }
     await new Promise(r => setTimeout(r, 500));
   }
 
+  console.log(`   web search: ${counts.filtered_by_signal} lead(s) dropped by signal/relevance gates`);
   if (searchErrors.length > 0) {
     skippedSources.push(`web_search: ${searchErrors.length}/${activeQueries.length} queries failed (e.g. ${searchErrors[0]})`);
   }
