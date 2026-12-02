@@ -1,9 +1,13 @@
-# Opportunity scans
+# Opportunity registry scanner
 
-- Run `node scan_opportunities.mjs --dry-run` to scan and deduplicate without Supabase inserts, maintenance updates, enrichment-backlog writes, or admin emails. It still calls external services and can download new files into `public/logos`.
-- The normal scan includes news and opportunities. Pre-insert checks process only the first 10 news candidates and 15 opportunity candidates; discovery totals are not counts of verified, open opportunities.
-- Check source pages for closed calls and past deadlines before recommending results. Gmail authentication failures leave newsletter coverage incomplete; report skipped sources rather than treating an otherwise successful run as comprehensive.
-- Validate scanner syntax with `node --check scan_opportunities.mjs`.
+The `opportunities` table is the registry. Each row has `focus` (`africa` | `ai` | `both`), `next_check_at`, `check_fail_count` and `health` (`ok` | `stale` | `unreachable` | `needs_review`); every job run is logged in `scanner_runs`. Schema: `supabase/migrations/20261201_opportunity_registry.sql` (already applied in prod). Design: `docs/superpowers/specs/2026-12-01-opportunity-registry-design.md`.
+
+- Discovery: `node scanner/discover.mjs [--dry-run] [--limit=n]` adds candidates to the registry (pending admin review). `--dry-run` skips Supabase writes, email and logo downloads.
+- Monitor: `node scanner/monitor.mjs [--dry-run] [--ids=1,2,3] [--budget-minutes=20]` re-checks rows whose `next_check_at` is due (`--ids` ignores the schedule). `--dry-run` prints decisions and writes nothing.
+- Report: `node scanner/report.mjs [--dry-run]` builds the weekly health report; `--dry-run` prints it and sends/writes nothing.
+- Tests: `npm run test:scanner` (runs `node --test "scanner/test/**/*.test.mjs"`; use the glob form, the plain directory form fails on Node 24). Syntax check: `node --check scanner/*.mjs`.
+- Discovery and monitor still call external services. Check source pages for closed calls and past deadlines before recommending results. Gmail authentication failures leave newsletter coverage incomplete; report skipped sources rather than treating an otherwise successful run as comprehensive.
+- `scan_opportunities.mjs` is now only the news path (`--news-only --enrich`, run by `daily-scan.yml`). Do not use it for opportunities. `node --check scan_opportunities.mjs` validates it.
 
 # Spotlight article maintenance
 

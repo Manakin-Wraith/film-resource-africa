@@ -22,6 +22,10 @@ node --test enrich_spotlight_batch.test.mjs
 node --test send_weekly_newsletter.test.mjs
 node --test enrich_spotlight_batch.test.mjs --test-name-pattern="<name>"   # single test
 node --check <script>.mjs                                                   # syntax check a script
+npm run test:scanner                                                        # scanner/ tests (node --test "scanner/test/**/*.test.mjs"; glob form needed on Node 24)
+node scanner/discover.mjs [--dry-run] [--limit=n]                           # find new opportunities
+node scanner/monitor.mjs [--dry-run] [--ids=1,2,3] [--budget-minutes=20]    # re-check due registry rows
+node scanner/report.mjs [--dry-run]                                         # weekly scanner health report
 ```
 
 Required env (`.env.local`, gitignored): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `NEXT_PUBLIC_SITE_URL`. Scripts also use `ANTHROPIC_API_KEY`, Gmail OAuth vars, and `VAULT_GITHUB_*` (see `.github/workflows/daily-scan.yml`).
@@ -37,15 +41,18 @@ Required env (`.env.local`, gitignored): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLI
    - UI primitives are in `src/components/ui/`; colorways in `src/lib/colorways.ts`. The design direction is the warm editorial system in `fra-redesign-v2*.html` (ochre/Fraunces).
    - Schema changes are SQL files: `supabase/migrations/` (AFX) and many ad-hoc `*.sql` at the repo root. AFX production DB migrations are applied manually by the user via the Supabase Dashboard, not through MCP.
 
-2. **Content/email pipeline** — ~50 standalone `.mjs` scripts at the repo root run with `node`, using the service-role key directly (not the Next app):
-   - `scan_opportunities.mjs`: scans RSS, Gmail newsletters, web search, and org pages; dedups against Supabase; inserts as `pending` for admin review; `--enrich` adds Playwright enrichment. Flags: `--dry-run`, `--news-only`, `--enrich`. Runs twice daily via GitHub Actions (`daily-scan.yml`).
+2. **Content/email pipeline** — the opportunity scanner in `scanner/` plus ~50 standalone `.mjs` scripts at the repo root run with `node`, using the service-role key directly (not the Next app):
+   - **Opportunity registry** (`scanner/`): the `opportunities` table is the registry. Columns `focus` (`africa`|`ai`|`both`), `next_check_at`, `check_fail_count`, `health` (`ok`|`stale`|`unreachable`|`needs_review`); runs are logged in `scanner_runs`. Migration `supabase/migrations/20261201_opportunity_registry.sql` is already applied in prod. `discover.mjs` inserts new candidates as `pending` for admin review; `monitor.mjs` works due rows by `next_check_at`; `report.mjs` sends the weekly health report. Helpers in `scanner/lib/`, tests in `scanner/test/`. Design: `docs/superpowers/specs/2026-12-01-opportunity-registry-design.md`.
+   - Workflows (`.github/workflows/`): `discover.yml` (06:00 and 18:00 UTC), `monitor.yml` (every 6h at :20), `report.yml` (Mondays 07:00 UTC), `keepalive.yml` (Mondays 05:00 UTC, re-enables scheduled workflows), `daily-scan.yml` (06:30 and 18:30 UTC, news path only).
+   - `scan_opportunities.mjs`: legacy monolith, now only the news path (`--news-only --enrich`, run by `daily-scan.yml`). Flags: `--dry-run`, `--news-only`, `--enrich`. Opportunity discovery moved to `scanner/discover.mjs`.
    - Enrichment/repair: `enrich_spotlight_batch.mjs`, `reenrich_truncated_news.mjs`, `fix_*`, `audit_*`; helpers in `summary_utils.mjs`, `digest_utils.mjs`.
    - Email senders (Resend): `send_weekly_newsletter.mjs` (curated digest content is configured in this file), `send_members_mailer.mjs`, `send_midweek_news.mjs`, `send_community_spotlight.mjs`, etc.
    - `remotion-afx/` is a separate Remotion project (own `package.json`) for AFX explainer video.
 
 ## Gotchas for scripts (from AGENTS.md)
 
-- `scan_opportunities.mjs --dry-run` skips Supabase writes, enrichment-backlog writes and admin emails, but still calls external services and may download logos into `public/logos`. Pre-insert checks only cover the first 10 news / 15 opportunity candidates, so discovery totals are not counts of open opportunities. Check source pages for closed calls and past deadlines; Gmail auth failures mean newsletter coverage is incomplete, so report skipped sources.
+- `scanner/discover.mjs --dry-run` skips Supabase writes, email and logo downloads; `scanner/monitor.mjs --dry-run` prints decisions and writes nothing; `scanner/report.mjs --dry-run` prints the report only. All still call external services. Check source pages for closed calls and past deadlines; Gmail auth failures mean newsletter coverage is incomplete, so report skipped sources.
+- `scan_opportunities.mjs --dry-run` (news path) skips Supabase writes, enrichment-backlog writes and admin emails, but still calls external services and may download logos into `public/logos`.
 - Pending Spotlight articles are `public.news` rows with `status = 'pending'`. Enrich with `node enrich_spotlight_batch.mjs --dry-run --preview-content --ids=<ids>`, review against the source, then rerun without `--dry-run`. Always pass `--ids` (the defaults belong to an old batch). It never publishes. Afterwards confirm content, `image_url`, `is_truncated = false`, and still-pending status. The `is_truncated` flag can be falsely set or falsely clear, so inspect content. The news detail page shows `summary` above `content`; compare both with the source.
 - `send_weekly_newsletter.mjs --dry-run` is **not** read-only: it saves a draft to Supabase and updates pro-tip usage (`--preview` also does when a tip is available). Use the offline `node --test send_weekly_newsletter.test.mjs` unless remote writes are authorised. `--test-send=<email>` sends to one address only.
 - Before deploying to production, verify the analytics component in `src/app/layout.tsx`.

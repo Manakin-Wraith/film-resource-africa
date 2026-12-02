@@ -40,12 +40,22 @@ src/
     admin/         # Admin dashboard (auth-gated)
     submit/        # Public opportunity submission form
   components/      # Client components (HomeClient, DirectoryClient, AdminClient, etc.)
-scan_opportunities.mjs   # Content pipeline — scanner + enrichment
+scanner/                 # Opportunity registry scanner (discover, monitor, report)
+scan_opportunities.mjs   # News pipeline (legacy monolith, --news-only --enrich)
 ```
 
 ## Content Pipeline
 
-The site is populated via `scan_opportunities.mjs`, a multi-source scanner that finds new opportunities and news, inserts them into Supabase, and optionally enriches them using Playwright.
+Opportunities are managed as a registry: the `opportunities` table, with a `focus` tag (`africa` | `ai` | `both`) and per-row monitoring fields (`next_check_at`, `check_fail_count`, `health`). Three jobs in `scanner/` run on GitHub Actions: `discover.mjs` (adds new candidates as `pending`), `monitor.mjs` (re-checks due rows) and `report.mjs` (weekly health report). News still comes from `scan_opportunities.mjs --news-only --enrich` (`daily-scan.yml`), which uses Playwright enrichment. See `docs/superpowers/specs/2026-12-01-opportunity-registry-design.md`.
+
+```bash
+node scanner/discover.mjs [--dry-run] [--limit=n]
+node scanner/monitor.mjs [--dry-run] [--ids=1,2,3] [--budget-minutes=20]
+node scanner/report.mjs [--dry-run]
+npm run test:scanner
+```
+
+The sections below describe the news scanner (`scan_opportunities.mjs`).
 
 ### How it works
 
@@ -77,7 +87,7 @@ The site is populated via `scan_opportunities.mjs`, a multi-source scanner that 
 ### Usage
 
 ```bash
-# Full scan + insert
+# Full scan + insert (legacy; opportunities now come from scanner/discover.mjs)
 node scan_opportunities.mjs
 
 # Scan only, no database writes
