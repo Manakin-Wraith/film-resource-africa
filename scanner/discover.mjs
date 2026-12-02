@@ -20,6 +20,8 @@
  * extractor exists.
  * Web search results are only leads: every page is still fetched and classified downstream.
  */
+import { browserContextOptions, browserHeaders } from './lib/browser.mjs';
+import { classifyFetchFailure } from './lib/fetchfail.mjs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadScannerConfig } from './lib/config.mjs';
@@ -27,13 +29,12 @@ import { createDb, hasRegistryColumns, loadEnv, recordRun } from './lib/db.mjs';
 import { isDuplicate, isJunkTitle, hasOpportunitySignal, normalizeUrl } from './lib/dedup.mjs';
 import {
   extractDomain, setExcludeDomains, isExcludedDomain, isNonCanonicalSource, isNewsArticleUrl,
-  detectCountry, detectGeoScope, regexExtractFields, parseDeadlineToDate,
+  detectCountry, detectGeoScope, regexExtractFields, parseDeadlineToDate, looksBlocked,
 } from './lib/extract.mjs';
 import { classifyCandidate, RULES_VERSION } from './lib/classify.mjs';
 
 const nativeFetch = globalThis.fetch;
 const UA = 'Mozilla/5.0 FRA-Scanner/1.0';
-const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 // ─── Small helpers ───────────────────────────────────────────────────────────
 
@@ -121,7 +122,7 @@ async function fetchOgImageForUrl(url) {
 async function fetchPageText(url) {
   if (!url) return '';
   try {
-    const res = await nativeFetch(url, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(12000), redirect: 'follow' });
+    const res = await nativeFetch(url, { headers: browserHeaders(), signal: AbortSignal.timeout(12000), redirect: 'follow' });
     if (!res.ok) return '';
     const html = await res.text();
     const text = html
@@ -321,6 +322,20 @@ function extractLinksFromHtml(html, page) {
   return items;
 }
 
+// Verdict for an org page that went through the Playwright fallback. A page where the plain fetch was
+// blocked (HTTP 401/403/429, bot wall) and Playwright still found no links, or whose body is a
+// challenge/too-short page, is a skipped source, not a success. A normal long page with no matching
+// links is a legitimate zero and stays a success.
+export function orgPageFallbackVerdict({ name, plainStatus, pwStatus, bodyText, linkCount }) {
+  const plainBlocked = plainStatus != null && classifyFetchFailure({ status: plainStatus }).kind === 'blocked';
+  const pwBad = pwStatus != null && ['blocked', 'gone'].includes(classifyFetchFailure({ status: pwStatus }).kind);
+  if ((plainBlocked && linkCount === 0) || looksBlocked(bodyText) || pwBad) {
+    const status = pwBad ? pwStatus : plainStatus;
+    return { ok: false, line: `org_page:${name}: blocked${status != null ? ` (HTTP ${status})` : ''}, Playwright fallback saw nothing` };
+  }
+  return { ok: true, line: null };
+}
+
 async function scanKeyPages(config) {
   const pages = config.sources.org_pages.filter(p => p.status === 'active')
     .map(p => ({ name: p.name, url: p.url, selector: p.keywords.join('|') }));
@@ -328,8 +343,8 @@ async function scanKeyPages(config) {
   const failed = [];
   for (const page of pages) {
     try {
-      const res = await nativeFetch(page.url, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(15000), redirect: 'follow' });
-      if (!res.ok) { console.log(`  ⚠ ${page.name}: HTTP ${res.status}`); failed.push(page); continue; }
+      const res = await nativeFetch(page.url, { headers: browserHeaders(), signal: AbortSignal.timeout(15000), redirect: 'follow' });
+      if (!res.ok) { console.log(`  ⚠ ${page.name}: HTTP ${res.status}`); failed.push({ ...page, plainStatus: res.status }); continue; }
       items.push(...extractLinksFromHtml(await res.text(), page));
       console.log(`  ✓ ${page.name}: scanned`);
     } catch (err) {
@@ -346,16 +361,23 @@ async function scanKeyPages(config) {
       for (const p of failed) skipped.push(`org_page:${p.name}: fetch failed, Playwright unavailable`);
     } else {
       const browser = await chromium.launch({ headless: true });
-      const context = await browser.newContext({ userAgent: BROWSER_UA, viewport: { width: 1920, height: 1080 } });
+      const context = await browser.newContext(browserContextOptions());
       for (const page of failed) {
         let pw;
         try {
           pw = await context.newPage();
-          await pw.goto(page.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+          const resp = await pw.goto(page.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
           await pw.waitForTimeout(3000);
           const found = extractLinksFromHtml(await pw.content(), page);
-          items.push(...found);
-          console.log(`  ✓ ${page.name}: scanned via Playwright (${found.length} links)`);
+          const bodyText = await pw.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 6000)).catch(() => '');
+          const verdict = orgPageFallbackVerdict({ name: page.name, plainStatus: page.plainStatus, pwStatus: resp?.status(), bodyText, linkCount: found.length });
+          if (!verdict.ok) {
+            skipped.push(verdict.line);
+            console.log(`  ✗ ${page.name}: blocked, Playwright saw nothing${page.plainStatus ? ` (HTTP ${page.plainStatus})` : ''}`);
+          } else {
+            items.push(...found);
+            console.log(`  ✓ ${page.name}: scanned via Playwright (${found.length} links)`);
+          }
         } catch (err) {
           skipped.push(`org_page:${page.name}: ${err.message.slice(0, 80)}`);
           console.log(`  ✗ ${page.name}: Playwright also failed`);

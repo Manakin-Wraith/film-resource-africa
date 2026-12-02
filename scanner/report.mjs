@@ -42,6 +42,7 @@ async function main() {
   console.log(`Entries: ${summary.total}  byHealth=${JSON.stringify(summary.byHealth)}  byFocus=${JSON.stringify(summary.byFocus)}`);
   console.log(`Overdue: ${summary.overdue.length}  New: ${summary.newThisWeek.length}  Reopened: ${summary.reopened.length}  Closed: ${summary.closedThisWeek.length}`);
   console.log(`jobsMissing: ${JSON.stringify(summary.jobsMissing)}  failedRuns: ${summary.failedRuns.length}  skippedSources: ${JSON.stringify(summary.skippedSources)}  parkedSources: ${JSON.stringify(summary.parkedSources)}`);
+  if (summary.fetchFailures) console.log(`Fetch failures (latest monitor run): ${JSON.stringify(summary.fetchFailures.kinds)}  blockedDomains: ${Object.keys(summary.fetchFailures.blockedDomains).length}`);
   for (const j of Object.keys(summary.lastRunByJob)) console.log(`Last successful ${j}: ${summary.lastRunByJob[j]?.started_at ?? 'none'}`);
 
   if (dryRun) { console.log('\nDry run: no email sent.'); return; }

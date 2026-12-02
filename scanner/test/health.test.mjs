@@ -143,3 +143,28 @@ test('health summary and email show the latest Brave quota remaining', () => {
   assert.match(renderHealthEmail(s).html, /Brave Search requests remaining: <b>640<\/b>/);
   assert.equal(buildHealthSummary({ opportunities: [], runs: [], now }).webSearchQuota, null);
 });
+
+test('fetch failures section lists the latest monitor run kinds and blocked domains, escaped', () => {
+  const runs = [
+    run({ job: 'monitor', started_at: ago(HOUR), counts: { failure_kinds: { blocked: 31, timeout: 8, gone: 4 }, blocked_domains: { 'durbanfilmmart.com': 3, '<b>evil</b>.example': 2 } } }),
+    run({ job: 'monitor', started_at: ago(30 * HOUR), counts: { failure_kinds: { blocked: 99 }, blocked_domains: { 'old.example': 99 } } }),
+    run({ job: 'discover' }),
+  ];
+  const s = buildHealthSummary({ opportunities: [], runs, now: NOW });
+  assert.deepEqual(s.fetchFailures.kinds, { blocked: 31, timeout: 8, gone: 4 });
+  const { html, subject } = renderHealthEmail(s);
+  assert.match(html, /Fetch failures/);
+  assert.match(html, /needs? a different fetch route/);
+  assert.match(html, /durbanfilmmart\.com/);
+  assert.doesNotMatch(html, /old\.example/);
+  assert.doesNotMatch(html, /<b>evil<\/b>/);
+  assert.match(html, /&lt;b&gt;evil/);
+  assert.doesNotMatch(subject, /ALERT|DEGRADED/);
+});
+
+test('no fetch failures section when the latest monitor run has none', () => {
+  const s = buildHealthSummary({ opportunities: [], runs: [run({ job: 'monitor', counts: { failure_kinds: {} } }), run()], now: NOW });
+  assert.equal(s.fetchFailures, null);
+  assert.doesNotMatch(renderHealthEmail(s).html, /Fetch failures/);
+  assert.equal(buildHealthSummary({ opportunities: [], runs: [], now: NOW }).fetchFailures, null);
+});

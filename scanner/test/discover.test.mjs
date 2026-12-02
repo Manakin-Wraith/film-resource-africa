@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP, collectGmail, isGmailEnabled, parseQuotaHeaders, isQuotaLow, webSearchOk, webSearch, buildBraveRequest, parseBraveResponse, collectWebSearch, cleanSnippet, selectQueries, gateText, urlPathWords } from '../discover.mjs';
+import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP, collectGmail, isGmailEnabled, parseQuotaHeaders, isQuotaLow, webSearchOk, webSearch, buildBraveRequest, parseBraveResponse, collectWebSearch, cleanSnippet, selectQueries, gateText, urlPathWords, orgPageFallbackVerdict } from '../discover.mjs';
 import { isDuplicate, normalizeUrl } from '../lib/dedup.mjs';
 import { hasOpportunitySignal } from '../lib/dedup.mjs';
 import { setExcludeDomains } from '../lib/extract.mjs';
@@ -367,4 +367,29 @@ test('I7 dead web-search phase is not a clean run (pure + via collectWebSearch)'
   const part = await collectWebSearch(['q1', 'q2'], { apiKey: 'k', fetchImpl: (...a) => partial[i++](...a), isRelevant: () => true, counts: { filtered_by_signal: 0 }, sleep: async () => {} });
   assert.equal(part.ok, true);
   assert.ok(part.skipped.length > 0);
+});
+
+const NORMAL_BODY = 'Funding calls, labs and markets for African filmmakers. Browse our programmes, read the guidelines and meet the team behind the festival. '.repeat(3);
+
+test('orgPageFallbackVerdict: plain 403 and Playwright saw no links is a skipped source', () => {
+  const v = orgPageFallbackVerdict({ name: 'Durban FilmMart', plainStatus: 403, bodyText: NORMAL_BODY, linkCount: 0 });
+  assert.equal(v.ok, false);
+  assert.equal(v.line, 'org_page:Durban FilmMart: blocked (HTTP 403), Playwright fallback saw nothing');
+});
+
+test('orgPageFallbackVerdict: blocked/too-short body is skipped even with a non-403 plain failure', () => {
+  assert.equal(orgPageFallbackVerdict({ name: 'X', plainStatus: 500, bodyText: '', linkCount: 0 }).ok, false);
+  assert.equal(orgPageFallbackVerdict({ name: 'X', bodyText: 'Just a moment... ' + NORMAL_BODY, linkCount: 2 }).ok, false);
+  assert.match(orgPageFallbackVerdict({ name: 'X', bodyText: '', linkCount: 0 }).line, /^org_page:X: blocked, Playwright fallback saw nothing$/);
+});
+
+test('orgPageFallbackVerdict: a normal page with zero candidate links stays a success', () => {
+  assert.equal(orgPageFallbackVerdict({ name: 'X', plainStatus: 500, bodyText: NORMAL_BODY, linkCount: 0 }).ok, true);
+  assert.equal(orgPageFallbackVerdict({ name: 'X', plainStatus: 403, bodyText: NORMAL_BODY, linkCount: 3 }).ok, true);
+  assert.equal(orgPageFallbackVerdict({ name: 'X', plainStatus: undefined, bodyText: NORMAL_BODY, linkCount: 0 }).ok, true);
+});
+
+test('orgPageFallbackVerdict: Playwright itself getting 403 or 404 is skipped', () => {
+  assert.match(orgPageFallbackVerdict({ name: 'X', plainStatus: 500, pwStatus: 403, bodyText: NORMAL_BODY, linkCount: 1 }).line, /\(HTTP 403\)/);
+  assert.equal(orgPageFallbackVerdict({ name: 'X', pwStatus: 404, bodyText: NORMAL_BODY, linkCount: 0 }).ok, false);
 });

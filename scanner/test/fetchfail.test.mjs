@@ -51,3 +51,16 @@ test('hostOf returns the hostname only', () => {
   assert.equal(hostOf('docubox.co.ke/call'), 'docubox.co.ke');
   assert.equal(hostOf('::::'), '');
 });
+
+import { browserContextOptions, browserHeaders, BROWSER_UA } from '../lib/browser.mjs';
+test('browser identity is a plain desktop Chrome profile', () => {
+  const o = browserContextOptions();
+  assert.equal(o.userAgent, BROWSER_UA);
+  assert.doesNotMatch(o.userAgent, /Headless|bot|Playwright/i);
+  assert.match(o.userAgent, /Chrome\/\d+/);
+  assert.equal(o.locale, 'en-US');
+  assert.match(o.extraHTTPHeaders['Accept-Language'], /^en/);
+  assert.deepEqual(o.viewport, { width: 1920, height: 1080 });
+  assert.deepEqual(Object.keys(browserHeaders()).sort(), ['Accept-Language', 'User-Agent']);
+  assert.equal(Object.keys(o).sort().join(), 'extraHTTPHeaders,locale,userAgent,viewport');
+});

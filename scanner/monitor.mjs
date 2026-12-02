@@ -20,12 +20,15 @@ import { fileURLToPath } from 'node:url';
 import { loadScannerConfig } from './lib/config.mjs';
 import { createDb, hasRegistryColumns, loadEnv, recordRun } from './lib/db.mjs';
 import { addCycle, formatDeadlineDate, isExcludedDomain, looksBlocked, parseDeadlineToDate, regexExtractFields, sanitizeDeadlineText, setExcludeDomains } from './lib/extract.mjs';
+import { classifyFetchFailure, hostOf } from './lib/fetchfail.mjs';
+import { browserContextOptions } from './lib/browser.mjs';
 import { computeHealth, isCheckableUrl, isMonitoredStatus, isPdfUrl, nextCheckAfterFailure, nextCheckAt, normalizeApplyUrl, selectDue } from './lib/schedule.mjs';
 
-const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const DAY = 86400000;
 const REGISTRY_ONLY_COLUMNS = ['next_check_at', 'check_fail_count', 'health'];
-const TRANSIENT_REASON = /(unreachable|source error)/i;   // the scanner's own connectivity flags
+// The scanner's own connectivity flags. Every review_reason that failure() writes contains 'unreachable',
+// including the '— <kind> (<detail>)' suffix, so a later successful read clears all of them.
+const TRANSIENT_REASON = /(unreachable|source error)/i;
 const isRealDl = (v) => v && v !== 'TBC' && v !== 'To be confirmed';
 
 export function parseArgs(argv) {
@@ -36,17 +39,45 @@ export function parseArgs(argv) {
   return { dryRun: argv.includes('--dry-run'), ids, budgetMinutes: Number.isFinite(b) && b > 0 ? b : 20 };
 }
 
-function failure(opp, now) {
+// Failure handling by kind (see classifyFetchFailure):
+//  - blocked: the site refuses OUR network (HTTP 401/403/429, bot wall). We cannot verify the row, which
+//    says nothing about whether the listing is alive. It still counts and backs off (never abandoned),
+//    but must not escalate: health ignores the fail count (ok/stale from last_verified_at) and no
+//    'source unreachable' review_reason is written. A leftover flag of our own is cleared.
+//  - gone / timeout / server_error / tls / empty / redirect_loop / other: existing behaviour (>=3 consecutive
+//    failures -> health 'unreachable' + review_reason), with the kind appended to the reason text.
+//  - Locked rows: health/count/backoff only, never a review_reason.
+function failure(opp, now, fail = { kind: 'other', detail: '' }) {
   const count = (Number.isFinite(opp.check_fail_count) ? opp.check_fail_count : 0) + 1;
   const patch = { check_fail_count: count, next_check_at: nextCheckAfterFailure(count, now) };
+  const locked = opp.review_locked_at != null;
   // Health reflects connectivity only: our own transient flag must not mask 'unreachable' as 'needs_review'.
   const ownFlag = opp.review_reason && TRANSIENT_REASON.test(opp.review_reason);
-  patch.health = computeHealth({ ...opp, ...patch, ...(ownFlag ? { review_reason: null } : {}) }, now);
-  // Persistent failure: put the row in front of a human (never a locked row, never over a different reason).
-  if (count >= 3 && opp.review_locked_at == null && (!opp.review_reason || ownFlag)) {
-    patch.review_reason = `source unreachable (${count} attempts)`;
+  const base = { ...opp, ...patch, ...(ownFlag ? { review_reason: null } : {}) };
+  if (fail.kind === 'blocked') {
+    patch.health = computeHealth({ ...base, check_fail_count: 0 }, now);
+    if (ownFlag && !locked) patch.review_reason = null;
+    return { patch, outcome: 'failed', failure: fail };
   }
-  return { patch, outcome: 'failed' };
+  patch.health = computeHealth(base, now);
+  // Persistent failure: put the row in front of a human (never a locked row, never over a different reason).
+  if (count >= 3 && !locked && (!opp.review_reason || ownFlag)) {
+    patch.review_reason = `source unreachable (${count} attempts) — ${fail.kind}${fail.detail ? ` (${fail.detail})` : ''}`.slice(0, 160);
+  }
+  return { patch, outcome: 'failed', failure: fail };
+}
+
+// A fetch result is { text, status? }, { error: { status?, code?, message? }, text? }, or a thrown error.
+// Returns the failure descriptor, or null when the read is usable.
+function readFailure(result, pageText) {
+  const status = Number(result?.status);
+  if (result?.error) {
+    const e = result.error;
+    return { ...classifyFetchFailure({ status: e.status ?? result.status, errorCode: e.code, errorMessage: e.message, text: pageText }), status: e.status ?? result?.status };
+  }
+  if (status >= 400) return { ...classifyFetchFailure({ status, text: pageText }), status };
+  if (looksBlocked(pageText)) return { ...classifyFetchFailure({ status: result?.status, text: pageText }), status: result?.status };
+  return null;
 }
 
 // Decide what a freshly read page means for the row. Mirrors the monolith's reverify branches.
@@ -90,7 +121,7 @@ function decide(opp, fields, now) {
 }
 
 /**
- * Re-verify one opportunity. Pure given the injected `fetchPage(url) -> { text }` (may throw).
+ * Re-verify one opportunity. Pure given the injected `fetchPage(url) -> { text, status? } | { error: { status?, code?, message? }, text? }` (may also throw).
  * Optional deps: `extractFields(text, url) -> fields` (default: regexExtractFields, rules only), `isExcluded(url)`.
  * Returns { patch, outcome } where patch holds only columns to write.
  */
@@ -109,13 +140,15 @@ export async function processOpportunity(opp, { fetchPage, now = new Date(), ext
     return { outcome: 'flagged', patch: { status: 'rejected', review_reason: 'auto-rejected: excluded domain (false-positive source)' } };
   }
 
-  let pageText;
+  let result, pageText;
   try {
-    pageText = ((await fetchPage(url))?.text || '').replace(/\s+/g, ' ').trim().slice(0, 6000);
-  } catch {
-    return failure(opp, now);
+    result = await fetchPage(url);
+    pageText = (result?.text || '').replace(/\s+/g, ' ').trim().slice(0, 6000);
+  } catch (err) {
+    return failure(opp, now, { ...classifyFetchFailure({ status: err?.status, errorCode: err?.code, errorMessage: err?.message }), status: err?.status });
   }
-  if (looksBlocked(pageText)) return failure(opp, now);
+  const bad = readFailure(result, pageText);
+  if (bad) return failure(opp, now, bad);
 
   const hash = createHash('sha1').update(pageText.toLowerCase()).digest('hex');
   const base = { last_verified_at: now.toISOString(), check_fail_count: 0 };
@@ -155,7 +188,7 @@ export async function processOpportunity(opp, { fetchPage, now = new Date(), ext
   try {
     fields = await (extractFields ? extractFields(pageText, url) : regexExtractFields(pageText));
   } catch {
-    return failure(opp, now);   // no hash stored, so the page is re-extracted next time
+    return failure(opp, now, { kind: 'other', retryable: true, detail: 'extractor error' });   // no hash stored, so the page is re-extracted next time
   }
   const d = decide(opp, fields || {}, now);
 
@@ -176,15 +209,31 @@ export async function processOpportunity(opp, { fetchPage, now = new Date(), ext
 export function summarizeRun(counts, { budgetExpired = false } = {}) {
   const skippedSources = [];
   let ok = true;
+  // Blocked rows are "cannot verify from this network", not a broken run: they are reported, not counted against ok.
+  const blocked = counts.failure_kinds?.blocked || 0;
+  const failed = Math.max(0, (counts.failed || 0) - blocked);
   if (counts.write_errors > 0) { ok = false; skippedSources.push(`${counts.write_errors} database write(s) failed`); }
   if (budgetExpired && counts.remaining > 0) { ok = false; skippedSources.push(`time budget expired: ${counts.remaining} row(s) left unchecked`); }
-  if (counts.processed >= 5 && counts.failed / counts.processed > 0.5) {
+  if (counts.processed >= 5 && failed / counts.processed > 0.5) {
     ok = false;
-    skippedSources.push(`${counts.failed} of ${counts.processed} pages failed to load`);
-  } else if (counts.failed > 0) {
-    skippedSources.push(`${counts.failed} of ${counts.processed} pages failed to load`);
+    skippedSources.push(`${failed} of ${counts.processed} pages failed to load`);
+  } else if (failed > 0) {
+    skippedSources.push(`${failed} of ${counts.processed} pages failed to load`);
+  }
+  if (blocked > 0) {
+    const top = Object.entries(counts.blocked_domains || {}).sort((x, y) => y[1] - x[1]).slice(0, 5).map(([h, n]) => `${h} (${n})`).join(', ');
+    skippedSources.push(`monitor: ${blocked} row${blocked === 1 ? '' : 's'} blocked by their site (can't verify from this network)${top ? `: ${top}` : ''}`);
   }
   return { ok, skippedSources };
+}
+
+// Failure tally for the run counts: kinds by number, and blocked hostnames (hostnames only, never URLs).
+export function tallyFailure({ kinds, hosts }, kind, url) {
+  kinds[kind] = (kinds[kind] || 0) + 1;
+  if (kind === 'blocked') { const h = hostOf(url); if (h) hosts[h] = (hosts[h] || 0) + 1; }
+}
+export function topBlockedDomains(hosts, limit = 15) {
+  return Object.fromEntries(Object.entries(hosts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit));
 }
 
 const NO_URL_REASON = 'no checkable URL — fix the Apply link';
@@ -218,15 +267,19 @@ export async function finishIdleRun({ dryRun, registry, db, record = recordRun, 
 
 // ─── CLI (only this part touches Supabase / Playwright) ───────────────────────────────────
 
+// Reads a page and reports what the server said. Never throws: navigation errors come back as
+// { error }, HTTP status as { status } so the pure layer can classify 403/404/etc.
 function makePlaywrightFetch(context) {
   return async function fetchPage(url) {
     let page;
     try {
       page = await context.newPage();
-      await page.goto(url, { waitUntil: 'commit', timeout: 15000 });
+      const response = await page.goto(url, { waitUntil: 'commit', timeout: 15000 });
       await page.waitForTimeout(2500);
       const text = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 6000));
-      return { text };
+      return { status: response?.status(), text };
+    } catch (err) {
+      return { error: { code: err?.code, message: String(err?.message || err).slice(0, 300) } };
     } finally {
       if (page) await page.close().catch(() => {});
     }
@@ -278,9 +331,10 @@ async function main() {
   let chromium;
   try { ({ chromium } = await import('playwright')); } catch { throw new Error('Playwright is not installed; cannot read pages'); }
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ userAgent: BROWSER_UA, viewport: { width: 1920, height: 1080 } });
+  const context = await browser.newContext(browserContextOptions());
   const deps = { fetchPage: makePlaywrightFetch(context), isExcluded: isExcludedDomain };
 
+  const tally = { kinds: {}, hosts: {} };
   const counts = { processed: 0, unchanged: 0, changed: 0, reopened: 0, closed: 0, failed: 0, flagged: 0, write_errors: flagCounts.write_errors, flagged_uncheckable: flagCounts.flagged_uncheckable };
   const deadline = Date.now() + budgetMinutes * 60000;
   let done = 0, budgetExpired = false;
@@ -288,10 +342,11 @@ async function main() {
     for (const opp of queue) {
       if (Date.now() >= deadline) { budgetExpired = true; console.log('   ⏱ Time budget spent; remaining rows stay queued.'); break; }
       done++;
-      const { patch, outcome } = await processOpportunity(opp, { ...deps, now: new Date() });
+      const { patch, outcome, failure: fail } = await processOpportunity(opp, { ...deps, now: new Date() });
       counts.processed++; counts[outcome]++;
+      if (fail) tallyFailure(tally, fail.kind, opp['Apply:']);
       const shown = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'cycle_history' && k !== 'content_hash'));
-      console.log(`  [${opp.id}] ${String(opp.title).slice(0, 45)} → ${outcome} ${JSON.stringify(shown)}`);
+      console.log(`  [${opp.id}] ${String(opp.title).slice(0, 45)} → ${outcome}${fail ? ` (${fail.kind}${fail.detail ? `, ${fail.detail}` : ''})` : ''} ${JSON.stringify(shown)}`);
       if (dryRun) continue;
       const toWrite = { ...patch };
       if (!registry) for (const c of REGISTRY_ONLY_COLUMNS) delete toWrite[c];
@@ -303,6 +358,8 @@ async function main() {
     await browser.close().catch(() => {});
   }
   counts.remaining = queue.length - done;
+  counts.failure_kinds = tally.kinds;
+  counts.blocked_domains = topBlockedDomains(tally.hosts, 15);
   console.log(`\n   Done: ${JSON.stringify(counts)}`);
 
   if (!dryRun && registry) {

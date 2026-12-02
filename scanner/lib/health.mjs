@@ -57,6 +57,11 @@ export function buildHealthSummary({ opportunities = [], runs = [], now = new Da
   // Latest recorded Brave quota (discover runs stamp counts.web_search_quota_remaining when Brave sends the headers).
   const quotaRun = allRuns.filter(r => r.job === 'discover' && Number.isFinite(r.counts?.web_search_quota_remaining)).sort((a, b) => startedMs(b) - startedMs(a))[0];
   const webSearchQuota = quotaRun ? { remaining: quotaRun.counts.web_search_quota_remaining, at: quotaRun.started_at } : null;
+  // Latest monitor run's fetch-failure picture (kinds and blocked hostnames), for the 'Fetch failures' section.
+  const fk = latestRunByJob.monitor?.counts?.failure_kinds;
+  const fetchFailures = fk && Object.values(fk).some(n => n > 0)
+    ? { kinds: fk, blockedDomains: latestRunByJob.monitor.counts.blocked_domains || {}, at: latestRunByJob.monitor.started_at }
+    : null;
   const skippedSources = [...skipMap.values()].map(e => ({ source: e.source, runs: e.runs, jobs: [...e.jobs].sort() }));
 
   return {
@@ -65,7 +70,7 @@ export function buildHealthSummary({ opportunities = [], runs = [], now = new Da
     byHealth: tally(opps, 'health'),
     byFocus: tally(opps, 'focus'),
     overdue, newThisWeek, reopened, closedThisWeek,
-    lastRunByJob, latestRunByJob, jobsMissing, failedRuns, skippedSources, parkedSources, webSearchQuota,
+    lastRunByJob, latestRunByJob, jobsMissing, failedRuns, skippedSources, parkedSources, webSearchQuota, fetchFailures,
   };
 }
 
@@ -117,6 +122,16 @@ export function renderHealthEmail(s) {
     ? `<h3 style="margin:18px 0 6px;">Parked sources</h3><p style="color:#555;">${esc(s.parkedSources.join(', '))}: deliberately switched off in scanner_config.json (informational, not a failure).</p>`
     : '';
 
+  let fetchFail = '';
+  if (s.fetchFailures) {
+    const kinds = Object.entries(s.fetchFailures.kinds).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+    const domains = Object.entries(s.fetchFailures.blockedDomains || {}).sort((a, b) => b[1] - a[1]).slice(0, 15);
+    const blocked = s.fetchFailures.kinds.blocked || 0;
+    fetchFail = `<h3 style="margin:18px 0 6px;">Fetch failures (latest monitor run)</h3><table>${kinds.map(([k, n]) => `<tr><td style="padding:2px 14px 2px 0;">${esc(k)}</td><td><b>${esc(n)}</b></td></tr>`).join('')}</table>`
+      + (blocked ? `<p style="color:#555;">${esc(blocked)} row(s) were blocked by their site: we can't verify them from this network, so each one needs a different fetch route. They are not marked unreachable.</p>` : '')
+      + (domains.length ? `<ul>${domains.map(([h, n]) => `<li>${esc(h)} <span style="color:#888;">(${esc(n)})</span></li>`).join('')}</ul>` : '');
+  }
+
   const quota = s.webSearchQuota
     ? `<h3 style="margin:18px 0 6px;">Web search quota</h3><p style="color:#555;">Brave Search requests remaining: <b>${esc(s.webSearchQuota.remaining)}</b> (as of the run at ${esc(s.webSearchQuota.at)}).</p>`
     : '';
@@ -127,6 +142,7 @@ ${banner}
 <h3 style="margin:18px 0 6px;">Last successful run per job</h3><ul>${runs}</ul>
 <h3 style="margin:18px 0 6px;">Skipped sources (last 7 days)</h3>${skipped}
 ${parked}
+${fetchFail}
 ${quota}
 ${countsTable('By health', s.byHealth)}${countsTable('By focus', s.byFocus)}
 ${rowList(`Overdue (next check > ${OVERDUE_DAYS} days past)`, s.overdue)}
