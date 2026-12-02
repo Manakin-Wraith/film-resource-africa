@@ -148,7 +148,11 @@
     },
 
     "web_search": {
-      "engine": "duckduckgo",
+      "_note": "Uses the Anthropic web_search server tool (no extra secret; $10 per 1,000 searches plus Haiku tokens). Results are only leads; pages are still fetched and classified. max_queries_per_run rotates through the active queries; worst case searches/run = max_queries_per_run x max_uses_per_query.",
+      "engine": "anthropic_web_search",
+      "model": "claude-haiku-5-5",
+      "max_queries_per_run": 12,
+      "max_uses_per_query": 2,
       "queries": [
         { "q": "African film grants 2026 deadline",                        "status": "active" },
         { "q": "film fund Africa submission 2026",                         "status": "active" },

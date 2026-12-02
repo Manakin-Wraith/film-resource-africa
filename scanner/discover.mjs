@@ -1,12 +1,11 @@
 /**
  * FRA opportunity discovery job.
  *
- * Collects opportunity candidates (Gmail newsletters, web search, key organisation pages),
+ * Collects opportunity candidates (Gmail newsletters, web search via the Anthropic web_search tool,
+ * key organisation pages),
  * runs dedup -> relevance gate -> page fetch -> focus classifier, and inserts survivors as
  * `pending` (or `unverified` / `needs_enrichment` per the anti-invention rail) with `focus`
  * and `next_check_at = now` when the registry migration has been applied.
- *
- * Gmail can be parked with `sources.gmail.enabled: false` in scanner_config.json (default true).
  *
  * Usage:
  *   node scanner/discover.mjs                 # live: inserts, records scanner_runs, emails admin
@@ -15,6 +14,9 @@
  *
  * Needs .env.local (or process.env): NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
  * ANTHROPIC_API_KEY; optional GMAIL_*, RESEND_API_KEY.
+ *
+ * Gmail can be parked with `sources.gmail.enabled: false` in scanner_config.json (default true).
+ * Web search results are only leads: every page is still fetched and classified downstream.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -286,22 +288,79 @@ async function scanGmail(env, config, apiKey) {
 
 // ─── Source: web search ──────────────────────────────────────────────────────
 
-async function webSearch(query) {
+export const WEB_SEARCH_MODEL = 'claude-haiku-5-5';
+export const WEB_SEARCH_TOOL = 'web_search_20250305'; // basic variant: no code-execution dependency, supported on Haiku 5.5
+export const DEFAULT_MAX_USES = 2;          // searches Claude may run per query
+export const DEFAULT_QUERIES_PER_RUN = 12;  // queries per run; the rest rotate in on later runs
+
+export function buildWebSearchRequest(query, { model = WEB_SEARCH_MODEL, maxUses = DEFAULT_MAX_USES } = {}) {
+  return {
+    model,
+    max_tokens: 2000,
+    output_config: { effort: 'low' },
+    tools: [{ type: WEB_SEARCH_TOOL, name: 'web_search', max_uses: maxUses }],
+    messages: [{
+      role: 'user',
+      content: `Search the web for: ${query}\n\nFind CURRENT open calls, grants, funds, labs, fellowships, residencies, festivals with open submissions, and pitching forums for film and media creators (especially African creators, or AI and creative technology in film). Run the search, then list only what the search results actually show. Do not invent or guess any opportunity, name or URL; if nothing relevant is found, say so.`,
+    }],
+  };
+}
+
+// Turns a Messages API response carrying web_search_tool_result blocks into lead items.
+// Returns { items, error }: error is set only when no result could be read and a search/API error occurred.
+export function parseWebSearchResponse(data) {
+  const blocks = Array.isArray(data?.content) ? data.content : [];
+  const snippets = new Map(); // url -> cited text (source text, never model-written)
+  for (const b of blocks) {
+    if (b?.type !== 'text' || !Array.isArray(b.citations)) continue;
+    for (const c of b.citations) {
+      if (c?.url && c.cited_text && !snippets.has(c.url)) snippets.set(c.url, c.cited_text);
+    }
+  }
+  const items = [];
+  const seen = new Set();
+  let errorCode = null;
+  for (const b of blocks) {
+    if (b?.type !== 'web_search_tool_result') continue;
+    if (!Array.isArray(b.content)) { errorCode = errorCode || b.content?.error_code || 'unknown_error'; continue; }
+    for (const r of b.content) {
+      if (r?.type !== 'web_search_result' || !r.url || !r.title) continue;
+      const key = urlKey(r.url);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ title: decodeEntities(String(r.title).trim()), url: r.url, snippet: snippets.get(r.url) || '', source: 'Web Search', type: 'opportunity' });
+    }
+  }
+  return items.length === 0 && errorCode ? { items, error: `web_search_tool_result error: ${errorCode}` } : { items };
+}
+
+// Rotating window of active queries so cost per run stays bounded while every query is covered over a few runs.
+export function selectQueries(queries, { perRun = DEFAULT_QUERIES_PER_RUN, now = new Date() } = {}) {
+  if (!Number.isFinite(perRun) || perRun <= 0 || queries.length <= perRun) return queries;
+  const slot = Math.floor(now.getTime() / (12 * 3600000)); // two slots per day, matching the schedule
+  const offset = (slot * perRun) % queries.length;
+  return Array.from({ length: perRun }, (_, i) => queries[(offset + i) % queries.length]);
+}
+
+export async function webSearch(query, { apiKey, fetchImpl = nativeFetch, model, maxUses } = {}) {
   const items = [];
   try {
-    const res = await nativeFetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) });
-    if (!res.ok) return { items, error: `HTTP ${res.status}` };
-    const html = await res.text();
-    const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
-    let m;
-    while ((m = re.exec(html)) !== null) {
-      const url = decodeURIComponent(m[1].replace(/.*uddg=/, '').replace(/&.*/, ''));
-      const title = decodeEntities(m[2].replace(/<[^>]+>/g, '').trim());
-      const snippet = decodeEntities(m[3].replace(/<[^>]+>/g, '').trim());
-      if (title && url) items.push({ title, url, snippet, source: 'Web Search', type: 'opportunity' });
+    if (!apiKey) return { items, error: 'ANTHROPIC_API_KEY not set' };
+    const res = await fetchImpl('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify(buildWebSearchRequest(query, { model, maxUses })),
+      signal: AbortSignal.timeout(90000),
+    });
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.json())?.error?.message || ''; } catch { /* non-JSON error body */ }
+      return { items, error: `Anthropic API HTTP ${res.status}${detail ? `: ${String(detail).slice(0, 120)}` : ''}` };
     }
-    console.log(`  ✓ "${query.slice(0, 40)}": ${items.length} results`);
-    return { items };
+    const parsed = parseWebSearchResponse(await res.json());
+    if (parsed.error) { console.log(`  ✗ "${query.slice(0, 40)}": ${parsed.error}`); return parsed; }
+    console.log(`  ✓ "${query.slice(0, 40)}": ${parsed.items.length} results`);
+    return parsed;
   } catch (err) {
     console.log(`  ✗ "${query.slice(0, 40)}": ${err.message}`);
     return { items, error: err.message };
@@ -611,11 +670,14 @@ async function main() {
   collected.push(...gm.items);
 
   console.log('\n🔍 Searching web for opportunities...');
-  const activeQueries = config.sources.web_search.queries.filter(q => q.status === 'active').map(q => q.q);
+  const wsConfig = config.sources.web_search;
+  const allActive = wsConfig.queries.filter(q => q.status === 'active').map(q => q.q);
+  const activeQueries = selectQueries(allActive, { perRun: wsConfig.max_queries_per_run ?? DEFAULT_QUERIES_PER_RUN });
+  console.log(`   ${activeQueries.length} of ${allActive.length} active queries this run (max ${wsConfig.max_uses_per_query ?? DEFAULT_MAX_USES} searches each)`);
   let emptyQueries = 0;
   const searchErrors = [];
   for (const q of activeQueries) {
-    const { items, error } = await webSearch(q);
+    const { items, error } = await webSearch(q, { apiKey: env.ANTHROPIC_API_KEY, model: wsConfig.model, maxUses: wsConfig.max_uses_per_query });
     if (error) { searchErrors.push(`"${q.slice(0, 40)}": ${error}`); }
     else if (items.length === 0) emptyQueries++;
     for (const item of items) {
@@ -624,14 +686,14 @@ async function main() {
       if (!isRelevant(`${item.title} ${item.snippet || ''}`)) continue;
       collected.push(item);
     }
-    await new Promise(r => setTimeout(r, 1500));
+    await new Promise(r => setTimeout(r, 500));
   }
 
   if (searchErrors.length > 0) {
     skippedSources.push(`web_search: ${searchErrors.length}/${activeQueries.length} queries failed (e.g. ${searchErrors[0]})`);
   }
   if (emptyQueries > 0) {
-    skippedSources.push(`web_search: ${emptyQueries}/${activeQueries.length} queries returned no parseable results (search engine likely rate-limiting or blocking automated requests)`);
+    skippedSources.push(`web_search: ${emptyQueries}/${activeQueries.length} queries returned no results (web_search tool found nothing, or the Anthropic API returned an empty result list)`);
   }
 
   console.log('\n🌐 Checking key organisation pages...');

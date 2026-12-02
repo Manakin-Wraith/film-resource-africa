@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP, summarizeClassifier, claudeExtractOpportunitiesFromEmail, collectGmail, isGmailEnabled } from '../discover.mjs';
+import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP, summarizeClassifier, claudeExtractOpportunitiesFromEmail, collectGmail, isGmailEnabled, webSearch, buildWebSearchRequest, parseWebSearchResponse, selectQueries } from '../discover.mjs';
 import { isDuplicate, normalizeUrl } from '../lib/dedup.mjs';
 import { setExcludeDomains } from '../lib/extract.mjs';
 
@@ -192,4 +192,79 @@ test('Gmail parked by config: no Gmail call, no skipped entry, parked recorded; 
   assert.equal(called, 1);
   assert.deepEqual(on.parked, []);
   assert.deepEqual(on.skipped, ['gmail: nope']);
+});
+
+// Fixture shaped like the documented Messages API web_search response (docs: web-search-tool, "Response").
+const WS_FIXTURE = {
+  role: 'assistant',
+  content: [
+    { type: 'text', text: "I'll search for open African film funds." },
+    { type: 'server_tool_use', id: 'srvtoolu_01', name: 'web_search', input: { query: 'african film fund open call 2026' } },
+    { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_01', content: [
+      { type: 'web_search_result', url: 'https://fund.example/open-call', title: 'Example Fund &amp; Lab Open Call', encrypted_content: 'EqgfCioI...', page_age: 'April 30, 2026' },
+      { type: 'web_search_result', url: 'https://www.fund.example/open-call/', title: 'Duplicate of the same page', encrypted_content: 'x' },
+      { type: 'web_search_result', url: 'https://lab.example/apply', title: 'Lab Applications', encrypted_content: 'y', page_age: null },
+    ] },
+    { type: 'text', text: 'Based on the search results, ' },
+    { type: 'text', text: 'the Example Fund is open.', citations: [
+      { type: 'web_search_result_location', url: 'https://fund.example/open-call', title: 'Example Fund', encrypted_index: 'Eo8B', cited_text: 'Applications are open to African filmmakers until 30 June 2027.' },
+    ] },
+  ],
+  usage: { input_tokens: 6039, output_tokens: 931, server_tool_use: { web_search_requests: 1 } },
+  stop_reason: 'end_turn',
+};
+const okJson = (body) => async () => ({ ok: true, status: 200, json: async () => body });
+
+test('web search: request uses the documented tool shape, Haiku and a max_uses cap', async () => {
+  let seen;
+  await webSearch('african film grants', { apiKey: 'sk-test', maxUses: 3, fetchImpl: async (url, init) => { seen = { url, init, body: JSON.parse(init.body) }; return { ok: true, json: async () => ({ content: [] }) }; } });
+  assert.equal(seen.url, 'https://api.anthropic.com/v1/messages');
+  assert.equal(seen.init.headers['x-api-key'], 'sk-test');
+  assert.equal(seen.body.model, 'claude-haiku-5-5');
+  assert.deepEqual(seen.body.tools, [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }]);
+  assert.match(seen.body.messages[0].content, /african film grants/);
+  assert.match(seen.body.messages[0].content, /Do not invent/);
+  assert.equal(buildWebSearchRequest('q').tools[0].max_uses, 2);
+});
+
+test('web search: parses web_search_tool_result into items, dedupes URLs, snippets only from citations', async () => {
+  const r = await webSearch('q', { apiKey: 'k', fetchImpl: okJson(WS_FIXTURE) });
+  assert.equal(r.error, undefined);
+  assert.equal(r.items.length, 2); // www/trailing-slash duplicate dropped
+  assert.deepEqual(r.items[0], { title: 'Example Fund & Lab Open Call', url: 'https://fund.example/open-call', snippet: 'Applications are open to African filmmakers until 30 June 2027.', source: 'Web Search', type: 'opportunity' });
+  assert.equal(r.items[1].snippet, ''); // uncited result: no model-written text is used as a snippet
+});
+
+test('web search: HTTP/API error becomes a search error, not an empty result', async () => {
+  const r = await webSearch('q', { apiKey: 'k', fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'web search is not enabled' } }) }) });
+  assert.deepEqual(r.items, []);
+  assert.match(r.error, /HTTP 400.*not enabled/);
+  const thrown = await webSearch('q', { apiKey: 'k', fetchImpl: async () => { throw new Error('socket hang up'); } });
+  assert.equal(thrown.error, 'socket hang up');
+  assert.match((await webSearch('q', {})).error, /ANTHROPIC_API_KEY/);
+});
+
+test('web search: tool-result error object is an error only when no results were read', () => {
+  const err = { content: [{ type: 'web_search_tool_result', tool_use_id: 's', content: { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } }] };
+  assert.match(parseWebSearchResponse(err).error, /too_many_requests/);
+  const mixed = { content: [...err.content, ...WS_FIXTURE.content] };
+  const r = parseWebSearchResponse(mixed);
+  assert.equal(r.error, undefined);
+  assert.equal(r.items.length, 2);
+});
+
+test('web search: zero results is empty (no error) so main reports it as an empty query', async () => {
+  const none = { content: [{ type: 'text', text: 'Nothing relevant found.' }, { type: 'web_search_tool_result', tool_use_id: 's', content: [] }] };
+  assert.deepEqual(await webSearch('q', { apiKey: 'k', fetchImpl: okJson(none) }), { items: [] });
+  assert.deepEqual(parseWebSearchResponse({}), { items: [] });
+});
+
+test('selectQueries: caps per run and rotates so every query is covered over runs', () => {
+  const qs = Array.from({ length: 10 }, (_, i) => `q${i}`);
+  assert.deepEqual(selectQueries(qs, { perRun: 20 }), qs);
+  const at = (h) => selectQueries(qs, { perRun: 4, now: new Date(Date.UTC(2026, 11, 1, h)) });
+  assert.equal(at(6).length, 4);
+  const covered = new Set();
+  for (let slot = 0; slot < 5; slot++) selectQueries(qs, { perRun: 4, now: new Date(slot * 12 * 3600000) }).forEach(q => covered.add(q));
+  assert.equal(covered.size, 10);
 });

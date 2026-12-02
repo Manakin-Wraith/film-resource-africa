@@ -129,7 +129,7 @@ If Playwright isn't installed, the enrichment step is silently skipped and the s
 | Source | Inserts as | Enrichment |
 |---|---|---|
 | RSS feeds (AFP, Sinema Focus, etc.) | News (`industry_news`, published) | Playwright scrapes full article body |
-| Web search (DuckDuckGo) | Opportunities (`pending`) | Playwright fills deadline/eligibility/format |
+| Web search (Anthropic web_search tool) | Opportunities (`pending`) | Playwright fills deadline/eligibility/format |
 | Key org pages | Opportunities (`pending`) | Same as above |
 | Gmail newsletters | Email leads (logged) | Manual review |
 
