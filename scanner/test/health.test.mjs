@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildHealthSummary, renderHealthEmail, OVERDUE_DAYS } from '../lib/health.mjs';
+
+const DAY = 86400000;
+const HOUR = 3600000;
+const NOW = new Date('2026-12-08T12:00:00Z');
+const ago = (ms) => new Date(NOW.getTime() - ms).toISOString();
+const opp = (o = {}) => ({
+  id: 1, title: 'Fund', status: 'approved', health: 'ok', focus: 'africa',
+  next_check_at: ago(-DAY), created_at: ago(30 * DAY), cycle_history: [], ...o,
+});
+const run = (o = {}) => ({ job: 'discover', started_at: ago(HOUR), finished_at: ago(HOUR), ok: true, counts: {}, skipped_sources: [], ...o });
+
+test('no run in 48h lists the job in jobsMissing; both missing when no runs', () => {
+  const s = buildHealthSummary({ opportunities: [], runs: [run({ job: 'discover', started_at: ago(HOUR) }), run({ job: 'monitor', started_at: ago(49 * HOUR) })], now: NOW });
+  assert.deepEqual(s.jobsMissing, ['monitor']);
+  assert.deepEqual(buildHealthSummary({ opportunities: [], runs: [], now: NOW }).jobsMissing, ['discover', 'monitor']);
+});
+
+test('a run with ok=false does not count as successful', () => {
+  const s = buildHealthSummary({ opportunities: [], runs: [run({ job: 'discover', ok: false }), run({ job: 'monitor' })], now: NOW });
+  assert.deepEqual(s.jobsMissing, ['discover']);
+  assert.equal(s.lastRunByJob.discover, null);
+  assert.equal(s.failedRuns.length, 1);
+});
+
+test('unreachable entries appear in counts', () => {
+  const s = buildHealthSummary({ opportunities: [opp({ id: 1, health: 'unreachable', focus: 'ai' }), opp({ id: 2 }), opp({ id: 3, health: null, focus: null })], runs: [], now: NOW });
+  assert.equal(s.byHealth.unreachable, 1);
+  assert.equal(s.byHealth.ok, 1);
+  assert.equal(s.byHealth.unknown, 1);
+  assert.equal(s.byFocus.ai, 1);
+  assert.equal(s.byFocus.unknown, 1);
+});
+
+test('empty tables give a valid summary and renderable email', () => {
+  const s = buildHealthSummary({ opportunities: [], runs: [], now: NOW });
+  assert.deepEqual(s.byHealth, {});
+  assert.deepEqual(s.overdue, []);
+  assert.deepEqual(s.reopened, []);
+  const { subject, html } = renderHealthEmail(s);
+  assert.match(subject, /ALERT/);
+  assert.match(html, /discover/);
+});
+
+test('overdue: next_check_at more than the SLA past; rejected and future rows excluded', () => {
+  assert.equal(OVERDUE_DAYS, 2);
+  const s = buildHealthSummary({ opportunities: [
+    opp({ id: 1, next_check_at: ago(3 * DAY) }),
+    opp({ id: 2, next_check_at: ago(1 * DAY) }),
+    opp({ id: 3, next_check_at: ago(10 * DAY), status: 'rejected' }),
+    opp({ id: 4, next_check_at: null }),
+  ], runs: [], now: NOW });
+  assert.deepEqual(s.overdue.map(r => r.id), [1, 4]);
+});
+
+test('new / reopened / closed this week come from created_at and cycle_history', () => {
+  const s = buildHealthSummary({ opportunities: [
+    opp({ id: 1, created_at: ago(2 * DAY) }),
+    opp({ id: 2, cycle_history: [{ source: 'reopen', recorded_at: ago(3 * DAY) }] }),
+    opp({ id: 3, cycle_history: [{ source: 'reopen', recorded_at: ago(20 * DAY) }] }),
+    opp({ id: 4, status: 'closed', cycle_history: [{ source: 'closed', recorded_at: ago(1 * DAY) }] }),
+  ], runs: [], now: NOW });
+  assert.deepEqual(s.newThisWeek.map(r => r.id), [1]);
+  assert.deepEqual(s.reopened.map(r => r.id), [2]);
+  assert.deepEqual(s.closedThisWeek.map(r => r.id), [4]);
+});
+
+test('skipped sources from the last 7 days are collected; old ones ignored', () => {
+  const s = buildHealthSummary({ opportunities: [], runs: [
+    run({ skipped_sources: ['Gmail auth failed'] }),
+    run({ job: 'monitor', skipped_sources: ['Gmail auth failed', 'budget'] }),
+    run({ started_at: ago(10 * DAY), skipped_sources: ['ancient'] }),
+  ], now: NOW });
+  const names = s.skippedSources.map(x => x.source).sort();
+  assert.deepEqual(names, ['Gmail auth failed', 'budget']);
+  assert.equal(s.skippedSources.find(x => x.source === 'Gmail auth failed').runs, 2);
+});
+
+test('email escapes scraped titles, and a degraded pipeline is not shown as healthy', () => {
+  const s = buildHealthSummary({ opportunities: [opp({ id: 1, title: '<script>alert(1)</script>', next_check_at: ago(5 * DAY) })], runs: [
+    run({ job: 'discover', ok: false, skipped_sources: ['Gmail <b>'] }), run({ job: 'monitor' }),
+  ], now: NOW });
+  const { subject, html } = renderHealthEmail(s);
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('&lt;script&gt;'));
+  assert.ok(html.includes('Gmail &lt;b&gt;'));
+  assert.match(subject, /ALERT|DEGRADED/);
+  assert.match(html, /not ok|failed/i);
+});
+
+test('healthy pipeline gets a plain subject', () => {
+  const s = buildHealthSummary({ opportunities: [opp()], runs: [run(), run({ job: 'monitor' })], now: NOW });
+  const { subject } = renderHealthEmail(s);
+  assert.ok(!/ALERT|DEGRADED/.test(subject));
+});
+
+import { sendEmail, FROM, TO } from '../report.mjs';
+
+test('sendEmail posts to Resend with the scanner admin sender and address; throws on failure or missing key', async () => {
+  let call;
+  await sendEmail({ RESEND_API_KEY: 'k' }, { subject: 's', html: 'h' }, async (url, init) => { call = { url, init }; return { ok: true }; });
+  const body = JSON.parse(call.init.body);
+  assert.equal(call.url, 'https://api.resend.com/emails');
+  assert.equal(body.from, FROM);
+  assert.deepEqual(body.to, TO);
+  await assert.rejects(sendEmail({}, { subject: 's', html: 'h' }, async () => ({ ok: true })), /RESEND_API_KEY/);
+  await assert.rejects(sendEmail({ RESEND_API_KEY: 'k' }, { subject: 's', html: 'h' }, async () => ({ ok: false, status: 500, text: async () => 'x' })), /500/);
+});
