@@ -111,6 +111,8 @@
     ],
 
     "gmail": {
+      "_note": "enabled=false parks the Gmail source (owner decision 2026-12-02): discover.mjs and scan_opportunities.mjs skip it with no API calls and no skippedSources entry; the health email lists it under Parked sources. Set true (or remove the key) to re-enable.",
+      "enabled": false,
       "senders": [
         { "name": "Cineuropa",        "query": "from:cineuropa.org",                                                              "status": "active" },
         { "name": "Screen Daily",     "query": "from:screendaily.com",                                                            "status": "active" },

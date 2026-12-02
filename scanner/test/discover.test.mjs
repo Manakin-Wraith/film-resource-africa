@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP, summarizeClassifier, claudeExtractOpportunitiesFromEmail } from '../discover.mjs';
+import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP, summarizeClassifier, claudeExtractOpportunitiesFromEmail, collectGmail, isGmailEnabled } from '../discover.mjs';
 import { isDuplicate, normalizeUrl } from '../lib/dedup.mjs';
 import { setExcludeDomains } from '../lib/extract.mjs';
 
@@ -179,4 +179,17 @@ test('I1 Gmail extractor surfaces API failure instead of returning []', async ()
   const good = await claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: true, json: async () => ({ content: [{ text: '[{"title":"A"}]' }] }) }));
   assert.equal(good[0].title, 'A');
   assert.deepEqual(await claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: true, json: async () => ({ content: [{ text: '[]' }] }) })), []);
+});
+
+test('Gmail parked by config: no Gmail call, no skipped entry, parked recorded; default is enabled', async () => {
+  const boom = async () => { throw new Error('scanGmail must not be called when parked'); };
+  const parked = await collectGmail({}, { sources: { gmail: { enabled: false } } }, 'k', boom);
+  assert.deepEqual(parked, { items: [], skipped: [], parked: ['gmail'] });
+  assert.equal(isGmailEnabled({ sources: { gmail: {} } }), true);
+  assert.equal(isGmailEnabled({ sources: { gmail: { enabled: true } } }), true);
+  let called = 0;
+  const on = await collectGmail({}, { sources: { gmail: {} } }, 'k', async () => { called++; return { items: [{ title: 'x' }], skipped: ['gmail: nope'] }; });
+  assert.equal(called, 1);
+  assert.deepEqual(on.parked, []);
+  assert.deepEqual(on.skipped, ['gmail: nope']);
 });

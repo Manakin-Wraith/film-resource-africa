@@ -52,6 +52,8 @@ export function buildHealthSummary({ opportunities = [], runs = [], now = new Da
       skipMap.set(source, e);
     }
   }
+  // Parked sources (deliberately off, e.g. Gmail via config) are informational: they never count as degraded.
+  const parkedSources = [...new Set(recent.flatMap(r => Array.isArray(r.counts?.parked_sources) ? r.counts.parked_sources.map(String) : []))].sort();
   const skippedSources = [...skipMap.values()].map(e => ({ source: e.source, runs: e.runs, jobs: [...e.jobs].sort() }));
 
   return {
@@ -60,7 +62,7 @@ export function buildHealthSummary({ opportunities = [], runs = [], now = new Da
     byHealth: tally(opps, 'health'),
     byFocus: tally(opps, 'focus'),
     overdue, newThisWeek, reopened, closedThisWeek,
-    lastRunByJob, latestRunByJob, jobsMissing, failedRuns, skippedSources,
+    lastRunByJob, latestRunByJob, jobsMissing, failedRuns, skippedSources, parkedSources,
   };
 }
 
@@ -108,11 +110,16 @@ export function renderHealthEmail(s) {
     ? `<ul>${s.skippedSources.map(x => `<li>${esc(x.source)} <span style="color:#888;">(${x.runs} run${x.runs === 1 ? '' : 's'}: ${esc(x.jobs.join(', '))})</span></li>`).join('')}</ul>`
     : '<p style="color:#888;">none in the last 7 days</p>';
 
+  const parked = (s.parkedSources || []).length
+    ? `<h3 style="margin:18px 0 6px;">Parked sources</h3><p style="color:#555;">${esc(s.parkedSources.join(', '))}: deliberately switched off in scanner_config.json (informational, not a failure).</p>`
+    : '';
+
   const html = `<div style="font-family:sans-serif;max-width:640px;margin:auto;padding:20px;">
 <h2 style="margin:0;">Opportunity registry health</h2><p style="color:#888;margin:4px 0;">${esc(date)} · ${s.total} entries</p>
 ${banner}
 <h3 style="margin:18px 0 6px;">Last successful run per job</h3><ul>${runs}</ul>
 <h3 style="margin:18px 0 6px;">Skipped sources (last 7 days)</h3>${skipped}
+${parked}
 ${countsTable('By health', s.byHealth)}${countsTable('By focus', s.byFocus)}
 ${rowList(`Overdue (next check > ${OVERDUE_DAYS} days past)`, s.overdue)}
 ${rowList('New this week', s.newThisWeek)}${rowList('Reopened this week', s.reopened)}${rowList('Closed this week', s.closedThisWeek)}

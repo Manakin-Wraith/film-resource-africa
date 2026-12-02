@@ -704,6 +704,12 @@ function parseGwsJson(output) {
 async function scanGmail() {
   const items = [];
 
+  // Parked by config (sources.gmail.enabled=false): no token refresh, no API or gws calls.
+  if (SCANNER_CONFIG.sources.gmail.enabled === false) {
+    console.log('  ⏸ Gmail is parked by config (sources.gmail.enabled=false); skipping');
+    return items;
+  }
+
   // Decide Gmail access method: try direct API first, fall back to gws CLI
   let method = (gmailRefreshToken && gmailClientSecret) ? 'api' : 'gws';
 

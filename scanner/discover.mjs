@@ -6,6 +6,8 @@
  * `pending` (or `unverified` / `needs_enrichment` per the anti-invention rail) with `focus`
  * and `next_check_at = now` when the registry migration has been applied.
  *
+ * Gmail can be parked with `sources.gmail.enabled: false` in scanner_config.json (default true).
+ *
  * Usage:
  *   node scanner/discover.mjs                 # live: inserts, records scanner_runs, emails admin
  *   node scanner/discover.mjs --dry-run       # no Supabase writes, no email, no logo downloads
@@ -192,6 +194,19 @@ Rules:
   const data = await res.json();
   const m = (data.content?.[0]?.text?.trim() || '').match(/\[[\s\S]*\]/);
   return m ? JSON.parse(m[0]) : [];
+}
+
+// Gmail is parked (deliberately off) when sources.gmail.enabled === false; absent means enabled.
+export const isGmailEnabled = (config) => config?.sources?.gmail?.enabled !== false;
+
+// Returns { items, skipped, parked }. A parked source makes no Gmail call and is not a failure.
+export async function collectGmail(env, config, apiKey, scan = scanGmail) {
+  if (!isGmailEnabled(config)) {
+    console.log('  ⏸ Gmail is parked by config (sources.gmail.enabled=false); skipping');
+    return { items: [], skipped: [], parked: ['gmail'] };
+  }
+  const r = await scan(env, config, apiKey);
+  return { ...r, parked: [] };
 }
 
 // Returns { items, skipped } — failures are reported, not swallowed.
@@ -590,8 +605,9 @@ async function main() {
   const collected = [];
 
   console.log('\n📧 Scanning Gmail...');
-  const gm = await scanGmail(env, config, env.ANTHROPIC_API_KEY);
+  const gm = await collectGmail(env, config, env.ANTHROPIC_API_KEY);
   skippedSources.push(...gm.skipped);
+  if (gm.parked.length) counts.parked_sources = gm.parked;
   collected.push(...gm.items);
 
   console.log('\n🔍 Searching web for opportunities...');

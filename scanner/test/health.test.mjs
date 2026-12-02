@@ -118,3 +118,16 @@ test('I3 rows with an uncheckable Apply URL are not counted overdue (the monitor
   ], runs: [], now: NOW });
   assert.deepEqual(s.overdue.map(r => r.id), [1]);
 });
+
+test('parked sources are informational: listed in the email, never degraded or alert', () => {
+  const runs = [run({ job: 'discover', counts: { parked_sources: ['gmail'] } }), run({ job: 'monitor' })];
+  const s = buildHealthSummary({ opportunities: [], runs, now: NOW });
+  assert.deepEqual(s.parkedSources, ['gmail']);
+  assert.equal(s.skippedSources.length, 0);
+  const { subject, html } = renderHealthEmail(s);
+  assert.doesNotMatch(subject, /ALERT|DEGRADED/);
+  assert.match(html, /Parked sources/);
+  assert.match(html, /gmail/);
+  const none = renderHealthEmail(buildHealthSummary({ opportunities: [], runs: [run(), run({ job: 'monitor' })], now: NOW }));
+  assert.doesNotMatch(none.html, /Parked sources/);
+});
