@@ -21,7 +21,7 @@
  * Web search results are only leads: every page is still fetched and classified downstream.
  */
 import { browserContextOptions, browserHeaders } from './lib/browser.mjs';
-import { classifyFetchFailure } from './lib/fetchfail.mjs';
+import { classifyFetchFailure, scrubUrls } from './lib/fetchfail.mjs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadScannerConfig } from './lib/config.mjs';
@@ -348,7 +348,7 @@ async function scanKeyPages(config) {
       items.push(...extractLinksFromHtml(await res.text(), page));
       console.log(`  ✓ ${page.name}: scanned`);
     } catch (err) {
-      console.log(`  ⚠ ${page.name}: ${err.message.slice(0, 50)}`);
+      console.log(`  ⚠ ${page.name}: ${scrubUrls(err.message, 50)}`);
       failed.push(page);
     }
   }
@@ -361,6 +361,7 @@ async function scanKeyPages(config) {
       for (const p of failed) skipped.push(`org_page:${p.name}: fetch failed, Playwright unavailable`);
     } else {
       const browser = await chromium.launch({ headless: true });
+      try {
       const context = await browser.newContext(browserContextOptions());
       for (const page of failed) {
         let pw;
@@ -379,11 +380,11 @@ async function scanKeyPages(config) {
             console.log(`  ✓ ${page.name}: scanned via Playwright (${found.length} links)`);
           }
         } catch (err) {
-          skipped.push(`org_page:${page.name}: ${err.message.slice(0, 80)}`);
+          skipped.push(`org_page:${page.name}: ${scrubUrls(err.message)}`);
           console.log(`  ✗ ${page.name}: Playwright also failed`);
         } finally { if (pw) await pw.close().catch(() => {}); }
       }
-      await browser.close();
+      } finally { await browser.close().catch(() => {}); }
     }
   }
   return { items, skipped };

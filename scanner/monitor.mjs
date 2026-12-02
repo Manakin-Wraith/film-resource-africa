@@ -40,26 +40,31 @@ export function parseArgs(argv) {
 }
 
 // Failure handling by kind (see classifyFetchFailure):
-//  - blocked: the site refuses OUR network (HTTP 401/403/429, bot wall). We cannot verify the row, which
-//    says nothing about whether the listing is alive. It still counts and backs off (never abandoned),
-//    but must not escalate: health ignores the fail count (ok/stale from last_verified_at) and no
-//    'source unreachable' review_reason is written. A leftover flag of our own is cleared.
-//  - gone / timeout / server_error / tls / empty / redirect_loop / other: existing behaviour (>=3 consecutive
-//    failures -> health 'unreachable' + review_reason), with the kind appended to the reason text.
+//  - blocked: the site refuses OUR network (HTTP 401/403/429, bot wall, WAF-style connection reset). We cannot
+//    verify the row, which says nothing about whether the listing is alive. It must not escalate, and must not
+//    poison the count: check_fail_count is left UNCHANGED (it counts consecutive NON-blocked failures only, so
+//    '(N attempts)' in a review_reason is truthful). The row gets its own fixed recheck in BLOCKED_RECHECK_DAYS
+//    (never abandoned, never hot-looped). Health comes from the unchanged count (ok/stale as before), no
+//    review_reason is written, and a leftover flag of our own is cleared.
+//  - gone / timeout / server_error / tls / empty / redirect_loop / other: count +1 with 2^n-day backoff; at >=3
+//    consecutive failures health 'unreachable' + review_reason with the kind appended,
+//    e.g. 'source unreachable (3 attempts) — gone (HTTP 404)'.
 //  - Locked rows: health/count/backoff only, never a review_reason.
+const BLOCKED_RECHECK_DAYS = 7;
 function failure(opp, now, fail = { kind: 'other', detail: '' }) {
-  const count = (Number.isFinite(opp.check_fail_count) ? opp.check_fail_count : 0) + 1;
-  const patch = { check_fail_count: count, next_check_at: nextCheckAfterFailure(count, now) };
   const locked = opp.review_locked_at != null;
   // Health reflects connectivity only: our own transient flag must not mask 'unreachable' as 'needs_review'.
   const ownFlag = opp.review_reason && TRANSIENT_REASON.test(opp.review_reason);
-  const base = { ...opp, ...patch, ...(ownFlag ? { review_reason: null } : {}) };
+  const prior = Number.isFinite(opp.check_fail_count) ? opp.check_fail_count : 0;
   if (fail.kind === 'blocked') {
-    patch.health = computeHealth({ ...base, check_fail_count: 0 }, now);
+    const patch = { next_check_at: new Date(now.getTime() + BLOCKED_RECHECK_DAYS * DAY).toISOString() };
+    patch.health = computeHealth({ ...opp, ...patch, ...(ownFlag ? { review_reason: null } : {}) }, now);
     if (ownFlag && !locked) patch.review_reason = null;
     return { patch, outcome: 'failed', failure: fail };
   }
-  patch.health = computeHealth(base, now);
+  const count = prior + 1;
+  const patch = { check_fail_count: count, next_check_at: nextCheckAfterFailure(count, now) };
+  patch.health = computeHealth({ ...opp, ...patch, ...(ownFlag ? { review_reason: null } : {}) }, now);
   // Persistent failure: put the row in front of a human (never a locked row, never over a different reason).
   if (count >= 3 && !locked && (!opp.review_reason || ownFlag)) {
     patch.review_reason = `source unreachable (${count} attempts) — ${fail.kind}${fail.detail ? ` (${fail.detail})` : ''}`.slice(0, 160);
@@ -140,15 +145,27 @@ export async function processOpportunity(opp, { fetchPage, now = new Date(), ext
     return { outcome: 'flagged', patch: { status: 'rejected', review_reason: 'auto-rejected: excluded domain (false-positive source)' } };
   }
 
+  // A navigation that turns into a file download is a direct file link: like a PDF, a human checks it.
+  // It is not a failure (no count, never unreachable).
+  const handleBad = (bad, status) => {
+    if (bad.kind === 'download') {
+      return {
+        outcome: 'flagged',
+        patch: { review_reason: 'file download link — cannot be checked automatically; verify by hand', health: 'needs_review', next_check_at: new Date(now.getTime() + 30 * DAY).toISOString() },
+      };
+    }
+    return failure(opp, now, { ...bad, status });
+  };
+
   let result, pageText;
   try {
     result = await fetchPage(url);
     pageText = (result?.text || '').replace(/\s+/g, ' ').trim().slice(0, 6000);
   } catch (err) {
-    return failure(opp, now, { ...classifyFetchFailure({ status: err?.status, errorCode: err?.code, errorMessage: err?.message }), status: err?.status });
+    return handleBad(classifyFetchFailure({ status: err?.status, errorCode: err?.code, errorMessage: err?.message }), err?.status);
   }
   const bad = readFailure(result, pageText);
-  if (bad) return failure(opp, now, bad);
+  if (bad) return handleBad(bad, bad.status);
 
   const hash = createHash('sha1').update(pageText.toLowerCase()).digest('hex');
   const base = { last_verified_at: now.toISOString(), check_fail_count: 0 };
@@ -230,7 +247,7 @@ export function summarizeRun(counts, { budgetExpired = false } = {}) {
 // Failure tally for the run counts: kinds by number, and blocked hostnames (hostnames only, never URLs).
 export function tallyFailure({ kinds, hosts }, kind, url) {
   kinds[kind] = (kinds[kind] || 0) + 1;
-  if (kind === 'blocked') { const h = hostOf(url); if (h) hosts[h] = (hosts[h] || 0) + 1; }
+  if (kind === 'blocked') { const h = hostOf(normalizeApplyUrl(url) || url); if (h) hosts[h] = (hosts[h] || 0) + 1; }
 }
 export function topBlockedDomains(hosts, limit = 15) {
   return Object.fromEntries(Object.entries(hosts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit));

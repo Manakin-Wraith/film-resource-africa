@@ -93,12 +93,13 @@ test('fetch error: 3rd failure -> health unreachable', async () => {
   assert.equal(r.patch.health, 'unreachable');
 });
 
-test('bot-blocked / too-short page counts as a failure', async () => {
-  for (const text of ['', 'Just a moment... verifying you are human '.repeat(10)]) {
-    const r = await processOpportunity(baseOpp(), { fetchPage: async () => ({ text }), now: NOW });
-    assert.equal(r.outcome, 'failed');
-    assert.equal(r.patch.check_fail_count, 1);
-  }
+test('bot-blocked page is a blocked failure (count unchanged); too-short page counts as an empty failure', async () => {
+  const blocked = await processOpportunity(baseOpp(), { fetchPage: async () => ({ text: 'Just a moment... verifying you are human '.repeat(10) }), now: NOW });
+  assert.equal(blocked.outcome, 'failed');
+  assert.equal(blocked.patch.check_fail_count, undefined);
+  const empty = await processOpportunity(baseOpp(), { fetchPage: async () => ({ text: '' }), now: NOW });
+  assert.equal(empty.outcome, 'failed');
+  assert.equal(empty.patch.check_fail_count, 1);
 });
 
 test('extractor error is a failure and does not store a hash', async () => {
@@ -407,32 +408,72 @@ test('HTTP 200 with good text is still read normally', async () => {
   assert.notEqual(r.outcome, 'failed');
 });
 
-test('blocked failure never escalates: no unreachable health, no review_reason, still backs off', async () => {
+test('blocked failure: count unchanged, fixed 7d recheck, no unreachable, no review_reason', async () => {
   for (const fetchPage of [errFetch({ status: 403 }), statusFetch(403, page('x').text), async () => ({ text: 'Just a moment... verifying you are human '.repeat(10) })]) {
-    const r = await processOpportunity(baseOpp({ check_fail_count: 4, last_verified_at: isoPlusDays(-3) }), { fetchPage, now: NOW });
+    const r = await processOpportunity(baseOpp({ check_fail_count: 2, last_verified_at: isoPlusDays(-3) }), { fetchPage, now: NOW });
     assert.equal(r.outcome, 'failed');
     assert.equal(r.failure.kind, 'blocked');
-    assert.equal(r.patch.check_fail_count, 5);
-    assert.equal(daysFromNow(r.patch.next_check_at), 14);
-    assert.notEqual(r.patch.health, 'unreachable');
+    assert.equal('check_fail_count' in r.patch, false);
+    assert.equal(daysFromNow(r.patch.next_check_at), 7);
+    assert.equal(r.patch.health, 'ok');
     assert.equal(r.patch.review_reason, undefined);
   }
 });
 
 test('blocked failure on a never-verified row is stale, not unreachable', async () => {
-  const r = await processOpportunity(baseOpp({ check_fail_count: 5, last_verified_at: null }), { fetchPage: errFetch({ status: 403 }), now: NOW });
+  const r = await processOpportunity(baseOpp({ check_fail_count: 0, last_verified_at: null }), { fetchPage: errFetch({ status: 403 }), now: NOW });
   assert.equal(r.patch.health, 'stale');
 });
 
 test('blocked failure clears our own old unreachable flag but leaves other reasons and locked rows alone', async () => {
-  const own = await processOpportunity(baseOpp({ check_fail_count: 3, review_reason: 'source unreachable (3 attempts)' }), { fetchPage: errFetch({ status: 403 }), now: NOW });
+  const own = await processOpportunity(baseOpp({ check_fail_count: 2, review_reason: 'source unreachable (2 attempts)' }), { fetchPage: errFetch({ status: 403 }), now: NOW });
   assert.equal(own.patch.review_reason, null);
-  assert.notEqual(own.patch.health, 'unreachable');
-  const other = await processOpportunity(baseOpp({ check_fail_count: 3, review_reason: 'unverified source' }), { fetchPage: errFetch({ status: 403 }), now: NOW });
+  assert.equal(own.patch.health, 'ok');
+  const other = await processOpportunity(baseOpp({ check_fail_count: 1, review_reason: 'unverified source' }), { fetchPage: errFetch({ status: 403 }), now: NOW });
   assert.equal('review_reason' in other.patch, false);
   assert.equal(other.patch.health, 'needs_review');
-  const locked = await processOpportunity(baseOpp({ check_fail_count: 3, review_locked_at: LOCK, review_reason: 'source unreachable (3 attempts)' }), { fetchPage: errFetch({ status: 403 }), now: NOW });
+  const locked = await processOpportunity(baseOpp({ check_fail_count: 1, review_locked_at: LOCK, review_reason: 'source unreachable (3 attempts)' }), { fetchPage: errFetch({ status: 403 }), now: NOW });
   assert.equal('review_reason' in locked.patch, false);
+  assert.deepEqual(Object.keys(locked.patch).sort(), ['health', 'next_check_at']);
+});
+
+// Apply a patch the way the CLI would (columns only), to chain runs.
+const apply = (opp, r) => ({ ...opp, ...r.patch });
+const run = (opp, fetchPage) => processOpportunity(opp, { fetchPage, now: NOW });
+
+test('mixed sequence: blocked, blocked, 404 -> count 1, no flag', async () => {
+  let o = baseOpp();
+  o = apply(o, await run(o, errFetch({ status: 403 })));
+  o = apply(o, await run(o, errFetch({ status: 403 })));
+  const r = await run(o, errFetch({ status: 404 }));
+  assert.equal(r.patch.check_fail_count, 1);
+  assert.equal(r.patch.review_reason, undefined);
+});
+
+test('mixed sequence: non-blocked failures continue across a blocked one and escalate at 3', async () => {
+  let o = baseOpp();
+  o = apply(o, await run(o, fetchFail));
+  o = apply(o, await run(o, errFetch({ status: 403 })));
+  assert.equal(o.check_fail_count, 1);
+  o = apply(o, await run(o, errFetch({ status: 503 })));
+  assert.equal(o.check_fail_count, 2);
+  assert.equal(o.review_reason ?? null, null);
+  const third = await run(o, fetchFail);
+  assert.equal(third.patch.check_fail_count, 3);
+  assert.match(third.patch.review_reason, /^source unreachable \(3 attempts\) — timeout/);
+  assert.equal(third.patch.health, 'unreachable');
+});
+
+test('blocked-only forever never flags and is rechecked every 7 days', async () => {
+  let o = baseOpp({ last_verified_at: isoPlusDays(-3) });
+  for (let i = 0; i < 12; i++) {
+    const r = await run(o, errFetch({ status: 403 }));
+    assert.equal(daysFromNow(r.patch.next_check_at), 7);
+    assert.equal(r.patch.review_reason, undefined);
+    o = apply(o, r);
+  }
+  assert.equal(o.check_fail_count, 0);
+  assert.notEqual(o.health, 'unreachable');
 });
 
 test('gone after 3 failures: unreachable health and kind in the review_reason', async () => {
@@ -455,7 +496,7 @@ test('other kinds keep the existing behaviour with the kind appended', async () 
 });
 
 test('locked row failure: health only, no review_reason, for every kind', async () => {
-  for (const fetchPage of [errFetch({ status: 404 }), errFetch({ status: 403 }), fetchFail]) {
+  for (const fetchPage of [errFetch({ status: 404 }), fetchFail]) {
     const r = await processOpportunity(baseOpp({ check_fail_count: 5, review_locked_at: LOCK }), { fetchPage, now: NOW });
     assert.deepEqual(Object.keys(r.patch).sort(), ['check_fail_count', 'health', 'next_check_at']);
   }
@@ -500,4 +541,46 @@ test('summarizeRun: mass non-blocked failure is still not ok; all-blocked run is
   const allBlocked = summarizeRun({ processed: 10, failed: 10, write_errors: 0, remaining: 0, failure_kinds: { blocked: 10 } });
   assert.equal(allBlocked.ok, true);
   assert.equal(allBlocked.skippedSources.length, 1);
+});
+
+test('error text with a full URL and query never reaches review_reason or failure detail', async () => {
+  const msg = 'page.goto: net::ERR_FOO at https://x.org/a?token=SECRET';
+  const r = await processOpportunity(baseOpp({ check_fail_count: 2 }), { fetchPage: errFetch({ message: msg }), now: NOW });
+  const all = JSON.stringify(r);
+  assert.doesNotMatch(all, /token|SECRET|\/a\?/);
+  assert.match(r.patch.review_reason, /x\.org/);
+});
+
+test('WAF-style connection resets are blocked, not unreachable', async () => {
+  for (const message of ['page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://x.org/', 'net::ERR_CONNECTION_RESET', 'net::ERR_EMPTY_RESPONSE']) {
+    const r = await processOpportunity(baseOpp({ check_fail_count: 2 }), { fetchPage: errFetch({ message }), now: NOW });
+    assert.equal(r.failure.kind, 'blocked');
+    assert.equal(r.patch.review_reason, undefined);
+  }
+});
+
+test('download navigation is flagged like a PDF: needs_review, +30d, no failure count', async () => {
+  for (const fetchPage of [errFetch({ message: 'page.goto: Download is starting' }), async () => { throw new Error('page.goto: Download is starting'); }]) {
+    const r = await processOpportunity(baseOpp({ check_fail_count: 2 }), { fetchPage, now: NOW });
+    assert.equal(r.outcome, 'flagged');
+    assert.equal(r.patch.health, 'needs_review');
+    assert.equal(daysFromNow(r.patch.next_check_at), 30);
+    assert.equal('check_fail_count' in r.patch, false);
+    assert.doesNotMatch(r.patch.review_reason, /unreachable/);
+  }
+});
+
+test('3xx status with a readable page is read normally', async () => {
+  const r = await processOpportunity(baseOpp(), { fetchPage: async () => ({ status: 301, text: page('Deadline: 20 January 2027').text }), now: NOW });
+  assert.notEqual(r.outcome, 'failed');
+});
+
+test('tallyFailure uses the normalized Apply value (labelled / scheme-less) and skips empty values', () => {
+  const kinds = {}, hosts = {};
+  tallyFailure({ kinds, hosts }, 'blocked', 'Apply here: https://www.docubox.co.ke/call?x=1');
+  tallyFailure({ kinds, hosts }, 'blocked', 'carthage.example/jcc');
+  tallyFailure({ kinds, hosts }, 'blocked', undefined);
+  tallyFailure({ kinds, hosts }, 'blocked', '');
+  assert.deepEqual(hosts, { 'docubox.co.ke': 1, 'carthage.example': 1 });
+  assert.equal(kinds.blocked, 4);
 });
