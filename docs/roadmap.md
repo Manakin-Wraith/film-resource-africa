@@ -2,7 +2,7 @@
 
 *The African film industry's discovery layer, powered by its finance-ready marketplace.*
 
-**Last updated:** 4 June 2026
+**Last updated:** 2 December 2026 (business phases as of 4 June 2026; discovery-engine section current)
 **Reference specs:** [`FRA-x-AFX-spec.md`](../../../OBSIDIAN_app/OBSIDIAN_vault/PI_Brain/projects/Film-Resource-Africa/FRA-x-AFX-spec.md) · [`rebate-calculator-spec.docx`](../rebate-calculator-spec.docx) · [FRA × AFX Google Doc](https://docs.google.com/document/d/1QbgijOc18HFSw25H3lOVXCQMRd6GLrSsfm1ERdokHks/edit)
 
 ---
@@ -80,21 +80,38 @@ Both layers share accounts, project data model, and brand — AFX is the paywall
 
 ## Discovery engine backlog (FRA scanner / opportunity verification)
 
-*Engineering backlog for the automated opportunity/news pipeline (`scan_opportunities.mjs`). Separate from the business phases above. Shipped to date: enrichment + Readability/Wayback, completeness + mandatory-deadline insert gate, Phase-C re-verification cadence, anti-invention rail + non-canonical-source block, human-keep lock, email review digest, freshness/countdown badges, news Africa-relevance gate, and cycle-history capture.*
+*Engineering backlog for the automated opportunity/news pipeline. Separate from the business phases above. Opportunities are now handled by the registry scanner in `scanner/` (see below); `scan_opportunities.mjs` is kept **only for the news path** (`--news-only --enrich`). Shipped to date: enrichment + Readability/Wayback, completeness + mandatory-deadline insert gate, Phase-C re-verification cadence, anti-invention rail + non-canonical-source block, human-keep lock, email review digest, freshness/countdown badges, news Africa-relevance gate, cycle-history capture, and the opportunity registry (2026-12-02).*
+
+**Last updated:** 2 December 2026
+
+**Opportunity registry — discover → list → monitor (shipped 2026-12-02, on `main`):**
+Goal: a comprehensive, current directory for **African film/media creators and AI-in-film/media**; every row tagged `focus` = `africa` | `ai` | `both`. The `opportunities` table is the registry; discovery adds to it and a separate monitor job keeps every row current. Design: `docs/superpowers/specs/2026-12-01-opportunity-registry-design.md`.
+- [x] **Migration applied** (`supabase/migrations/20261201_opportunity_registry.sql`): `focus`, `next_check_at`, `check_fail_count`, `health`, plus the `scanner_runs` audit table. Backfill: 273 `africa`, 17 `both`.
+- [x] **Discover job** (`scanner/discover.mjs`): web search (Brave Search API) + key org pages → dedup → **rules-only classifier** (no LLM; Africa/AI evidence + film/media gate, FR/PT/AR vocabulary, closed-call and roundup rejection) → inserts `pending`. Dry-run verified on GitHub Actions; its first scheduled run will write real rows.
+- [x] **Monitor job** (`scanner/monitor.mjs`): per-row `next_check_at` (≤30 days to deadline → weekly, else monthly), exponential backoff, never abandons a row, honours `review_locked_at`, classifies fetch failures (`blocked` / `gone` / `tls` / `timeout` / `empty` / `other`). **First live run 2026-12-02:** 180 rows checked in 12 min — 6 closed, 1 reopened (pending), 2 deadlines updated; 66 fetch failures (37 blocked by the site, 17 gone, 12 other).
+- [x] **Weekly health report** (`scanner/report.mjs`): counts by health/focus, overdue rows, skipped and parked sources, fetch failures by kind/domain, Brave quota, and an ALERT if a job has not run in 48h.
+- [x] **Workflows:** `discover.yml`, `monitor.yml` (every 6h at :20), `report.yml` (Mondays), `keepalive.yml`, and `daily-scan.yml` = news path only. Runners pinned to `ubuntu-24.04` (Playwright does not support 26.04). Required secrets: `SUPABASE_SERVICE_ROLE_KEY`, `BRAVE_SEARCH_API_KEY` (plus the existing ones).
+- [x] **No Anthropic API in discover/monitor** (owner decision). Remaining Anthropic use: the PRS assessment code in the web app and the legacy news script's Gmail extractor.
+- [x] **Gmail source parked** (`sources.gmail.enabled=false` in `scanner_config.json`); shown as "parked" in the report, not as a failure.
+- [ ] **Owner follow-ups:** set a usage cap on the Brave account (free credit ≈ 1,000 requests/month; discover uses ≈ 720); review `docs/superpowers/plans/2026-12-02-seed-lists-draft.md` and choose which sources to switch on; approve or amend `docs/superpowers/plans/2026-12-01-root-cleanup-table.md` (no root files have been moved or deleted); fix config entries Kenya Film Commission (real site `kenyafilmcommission.go.ke`) and Morocco CCM (`www.ccm.ma`); decide the fate of Hot Docs–Blue Ice (old URL redirects to "Legacy Funds").
+- [ ] **Human review queue after the first live monitor run:** the 17 rows whose pages are gone (404/DNS), the 6 `unreachable` rows, the reopened row (pending), and the 6 newly closed rows (confirm the deadlines read).
+- [ ] **Blocked sites (≈18% of checked rows, e.g. `filmfreeway.com`)** cannot be verified from GitHub's network. Accepted for now: tracked by domain in the run record and report, never flagged dead. Revisit (run those rows from a home/office network, or a scraping service) if the list matters.
+- [ ] **Find more opportunities** — priority order from the 2026-12-02 brainstorm: (1) follow outbound links from roundup newsletters instead of rejecting them; (2) reopen forecasting from `cycle_history`; (3) a labelled test set from the 100 rejected and 131 approved rows to measure classifier precision/recall; then funder-level and AI-vendor watchlists (seed lists above), multilingual queries, Brave freshness filter, and member submissions. Context: the table added 187 rows in March 2026 and only 3–5 a month since May, so sources, not only the schedule, had dried up.
+- [ ] **Known rule limits to tune after live runs:** `Chad …` titles and "weekly/newsletter" titles are rejected; Arabic-only calls need a Latin-script Africa mention; watch `rejection_reasons` and `no_africa_or_ai` counts.
 
 **Opportunity lifecycle "Phase 2" — cyclical intelligence:**
-- [x] **Stage 1 — cycle_history capture** (shipped 2026-06-04, PR #7). `opportunities.cycle_history` jsonb records every cycle's deadline on insert/reopen/close/shift; 109 rows backfilled.
-- [ ] **Stage 2 — seasonal reopen prediction.** Once a programme has ≥2 recorded cycles, infer its typical reopen/deadline month and gate dormant re-verify polling to that window (weekly in-window; ~quarterly safety-net otherwise) instead of blind monthly checks. *Note: mostly inert until programmes log a 2nd cycle (months out), since the backfill only captured 1 cycle each.*
+- [x] **Stage 1 — cycle_history capture** (shipped 2026-06-04, PR #7). `opportunities.cycle_history` jsonb records every cycle's deadline on insert/reopen/close/shift; 109 rows backfilled. The monitor keeps appending cycles on close/reopen/shift.
+- [ ] **Stage 2 — seasonal reopen prediction.** Once a programme has ≥2 recorded cycles, infer its typical reopen/deadline month and gate dormant re-verify polling to that window (weekly in-window; ~quarterly safety-net otherwise) instead of blind monthly checks. *Note: mostly inert until programmes log a 2nd cycle (months out), since the backfill only captured 1 cycle each. Now item (2) in the "find more opportunities" priority list above; the monitor's `next_check_at` makes it a small change.*
 - [x] **Stage 3 — roll-forward triggers** (shipped 2026-06-04). A scan's "now open" signals (opportunity leads + news, opening-keyword-filtered) are matched to existing closed/expired programmes by own-domain (excluding generic platforms) or distinctive multi-token name, and forced into the Phase-C re-verify batch immediately. Reopen stays admin-gated, so a false match only costs one scrape.
 
 **Other discovery-engine items:**
-- [ ] **Apply-link rot remediation.** Code fix shipped 2026-06-15 (`getApplyUrl` extracts the first real URL from freeform `Apply:` fields; was rendering `about:blank#blocked` when the field was prose). A full scan of all 278 opportunities then surfaced link-rot in the *destinations* themselves. Find current official URLs and patch:
+- [ ] **Apply-link rot remediation.** *(2026-12-02: the monitor now detects this automatically and classifies each failure; its first live run confirmed the dead destinations below — [50], [52], [60] gone, [44], [56] TLS errors — plus 12 more gone pages and 6 `unreachable` rows. The URL fixes themselves are still manual. Rows with a scheme-less `Apply:` such as `afriff.com` are now checked by normalising the URL for fetching only; the stored value is never rewritten, and only values with no usable URL, e.g. "TBC" or an email, get a 'no checkable URL' flag.)* Code fix shipped 2026-06-15 (`getApplyUrl` extracts the first real URL from freeform `Apply:` fields; was rendering `about:blank#blocked` when the field was prose). A full scan of all 278 opportunities then surfaced link-rot in the *destinations* themselves. Find current official URLs and patch:
   - **Open/upcoming, user-facing (priority):** `acp-eu-culture-programme` [44] (domain dead), `runway-hundred-film-fund` [50] (404), `1-billion-followers-summit` [52] (domain dead), `mip-africa`/`fameweekafrica` [56] (expired SSL cert), `carthage-film-festival-jcc` [60] (domain dead), `west-african-funding-summit` [137] (domain dead), `afac-nacp` [130] (cert chain, news link).
   - **Data error:** `jumpstart` [33] — `Apply:` has domains mid-string (not at start) so none is extracted; field reads "If re-launched…" — confirm programme still runs. `dfm-access` [32] — `Apply:` field holds eligibility text, not a URL (closed, so no button shows).
   - ~15 more dead destinations sit on **closed/rejected** opps where no Apply button renders — lower priority.
-- [ ] News relevance is keyword-based; consider an LLM relevance pass for edge cases (e.g. SA-specific acronyms like SABC/ANC the keyword list misses).
-- [ ] Admin: when an admin approves/keeps a flagged opp, set `review_locked_at` so future re-verify never re-flags it (currently approved-status is the implicit lock).
-- [ ] PDF opportunity pages: dedicated `pdf-parse` enrichment pass (Playwright can't read PDF bodies).
+- [ ] News relevance is keyword-based; add edge-case keywords (e.g. SA-specific acronyms like SABC/ANC the list misses). *Owner decision 2026-12-02: no Anthropic API in the scanner, so this stays rules-based.*
+- [ ] Admin: when an admin approves/keeps a flagged opp, set `review_locked_at` so future re-verify never re-flags it (currently approved-status is the implicit lock; the monitor honours both `approved` and `review_locked_at`).
+- [ ] PDF opportunity pages: dedicated `pdf-parse` enrichment pass (Playwright can't read PDF bodies). *The monitor now routes PDF rows to `needs_review` with a 30-day recheck instead of failing them.*
 
 ---
 
