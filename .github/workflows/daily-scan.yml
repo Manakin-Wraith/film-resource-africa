@@ -1,14 +1,30 @@
 name: FRA Opportunity Scanner
 
+# NEWS PATH ONLY. Opportunity discovery moved to discover.yml (scanner/discover.mjs) and
+# re-verification to monitor.yml (scanner/monitor.mjs). This workflow runs the legacy
+# monolith with --news-only, which touches no opportunity rows. The workflow name is kept
+# unchanged so the GitHub workflow id is not orphaned.
+# Schedule is offset 30 minutes from discover.yml (which runs at 06:00/18:00 UTC) so the two
+# never start in the same minute.
+
 on:
   schedule:
-    - cron: '0 6,18 * * *'   # 8am and 8pm SAST (UTC+2)
+    - cron: '30 6,18 * * *'  # 8:30am and 8:30pm SAST (UTC+2)
   workflow_dispatch:           # Manual trigger from GitHub UI
+    inputs:
+      dry_run:
+        description: 'Dry run (scan only, no inserts)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: fra-news-scan
+  cancel-in-progress: false
 
 jobs:
-  scan:
+  scan-news:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -17,7 +33,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -26,9 +42,11 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install chromium --with-deps
 
-      - name: Run scanner
-        run: node scan_opportunities.mjs --enrich
+      - name: Run news scanner
+        run: |
+          node scan_opportunities.mjs --news-only --enrich $DRY_RUN_FLAG 2>&1 | tee /tmp/scan-news.log
         env:
+          DRY_RUN_FLAG:                  ${{ inputs.dry_run && '--dry-run' || '' }}
           NEXT_PUBLIC_SUPABASE_URL:      ${{ secrets.SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY:     ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

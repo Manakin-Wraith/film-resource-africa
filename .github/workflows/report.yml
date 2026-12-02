@@ -1,0 +1,57 @@
+name: FRA Scanner Weekly Report
+
+# Weekly scanner health report via scanner/report.mjs (Mondays 9am SAST). No Playwright needed.
+
+on:
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (print report, do not email)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: fra-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test scanner
+        run: npm run test:scanner
+
+      - name: Run report
+        run: |
+          mkdir -p logs
+          node scanner/report.mjs $DRY_RUN_FLAG 2>&1 | tee logs/report.log
+        env:
+          DRY_RUN_FLAG:              ${{ inputs.dry_run && '--dry-run' || '' }}
+          NEXT_PUBLIC_SUPABASE_URL:  ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY:            ${{ secrets.RESEND_API_KEY }}
+
+      - name: Upload report log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-log-${{ github.run_id }}
+          path: logs/*.log
+          retention-days: 14
+          if-no-files-found: ignore

@@ -1399,6 +1399,14 @@ async function enrichWithPlaywright(forceVerifyIds = []) {
   }
   console.log(`   News enriched: ${newsEnriched} / ${thinNews.length}`);
 
+  // --news-only: stop after news. Opportunity enrichment (Phase B) and re-verification (Phase C)
+  // now belong to scanner/monitor.mjs; running them here would race it on the same rows.
+  if (NEWS_ONLY) {
+    await browser.close();
+    console.log('   🎭 Playwright enrichment complete (news only — opportunity phases skipped).');
+    return;
+  }
+
   // ── Phase B: Enrich opportunity fields ──────────────────────────────────
   console.log('\n🎭 Playwright enrichment — opportunity fields...');
   const OPP_MAX_ENRICH_ATTEMPTS = 3;
@@ -2199,8 +2207,10 @@ async function main() {
 
   // 9. Playwright enrichment + stale deadline cleanup
   if (!DRY_RUN) {
-    console.log('\n🗑  Checking for expired pending opportunities...');
-    await flagExpiredPendingOpps();
+    if (!NEWS_ONLY) {
+      console.log('\n🗑  Checking for expired pending opportunities...');
+      await flagExpiredPendingOpps();
+    }
     // Drain the enrichment backlog every run — even on quiet scans where nothing new was
     // inserted. Phase A/B/C self-filter by attempt budget and cadence, so running them
     // always is cheap and stops thin/truncated/TBC rows from being stranded indefinitely.
@@ -2212,7 +2222,7 @@ async function main() {
           supabaseGet('news', 'select=id&status=eq.pending&limit=1'),
           supabaseGet('opportunities', `select=id&enrich_attempts=lt.3&"Next Deadline"=in.("TBC","To be confirmed")&limit=1`),
         ]);
-        return (n && n.length > 0) || (o && o.length > 0);
+        return (n && n.length > 0) || (!NEWS_ONLY && o && o.length > 0);
       } catch { return false; }
     })();
     if (newsInserted > 0 || oppsInserted > 0 || ENRICH || hasBacklog) {
@@ -2227,7 +2237,7 @@ async function main() {
         for (const i of results.news) {
           if (OPENING_SIGNAL_RE.test(`${i.title} ${i.description || ''}`)) signals.push({ domain: extractDomain(i.link), title: i.title });
         }
-        if (signals.length) {
+        if (signals.length && !NEWS_ONLY) {
           const dormant = await supabaseGet('opportunities', 'select=id,title,"Apply:"&status=in.(closed,expired)');
           forceVerifyIds = [...rollForwardMatchIds(signals, dormant)];
           if (forceVerifyIds.length) console.log(`\n🚀 Roll-forward: ${forceVerifyIds.length} closed programme(s) matched an open signal → forcing re-verify [${forceVerifyIds.join(', ')}]`);

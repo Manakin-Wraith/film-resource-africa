@@ -1,0 +1,62 @@
+name: FRA Opportunity Monitor
+
+# Queue-driven re-verification of registry opportunities via scanner/monitor.mjs.
+# Time budget is passed explicitly (20 min); timeout-minutes = budget + setup/teardown margin.
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (no Supabase writes)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: fra-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test scanner
+        run: npm run test:scanner
+
+      - name: Install Playwright browsers
+        run: npx playwright install chromium --with-deps
+
+      - name: Run monitor
+        run: |
+          mkdir -p logs
+          node scanner/monitor.mjs --budget-minutes=20 $DRY_RUN_FLAG 2>&1 | tee logs/monitor.log
+        env:
+          DRY_RUN_FLAG:                  ${{ inputs.dry_run && '--dry-run' || '' }}
+          NEXT_PUBLIC_SUPABASE_URL:      ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY:     ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ANTHROPIC_API_KEY:             ${{ secrets.ANTHROPIC_API_KEY }}
+
+      - name: Upload monitor log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitor-log-${{ github.run_id }}
+          path: logs/*.log
+          retention-days: 14
+          if-no-files-found: ignore
