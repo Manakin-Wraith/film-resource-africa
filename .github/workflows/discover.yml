@@ -44,6 +44,7 @@ jobs:
 
       - name: Run discovery
         run: |
+          set -o pipefail
           mkdir -p logs
           node scanner/discover.mjs $DRY_RUN_FLAG 2>&1 | tee logs/discover.log
         env:

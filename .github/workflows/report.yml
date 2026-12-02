@@ -39,6 +39,7 @@ jobs:
 
       - name: Run report
         run: |
+          set -o pipefail
           mkdir -p logs
           node scanner/report.mjs $DRY_RUN_FLAG 2>&1 | tee logs/report.log
         env:
