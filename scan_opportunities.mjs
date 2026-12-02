@@ -1,4 +1,15 @@
 import { generateUniqueSummary, verifyAndFixSummary } from './summary_utils.mjs';
+
+// Guard: runs before any env, network or DB work. Opportunity rows are owned by scanner/discover.mjs
+// and scanner/monitor.mjs; this legacy script may only write them on explicit request.
+{
+  const a = process.argv.slice(2);
+  if (!a.includes('--news-only') && !a.includes('--dry-run') && !a.includes('--allow-opportunity-writes')) {
+    console.error('Refusing to run: this mode can write opportunity rows, which are now owned by scanner/discover.mjs (discovery) and scanner/monitor.mjs (re-verification).\n'
+      + 'Use --news-only for the news path, --dry-run to preview, or pass --allow-opportunity-writes for deliberate manual use.');
+    process.exit(1);
+  }
+}
 /**
  * FRA Daily Opportunity Scanner
  *
@@ -18,11 +29,14 @@ import { generateUniqueSummary, verifyAndFixSummary } from './summary_utils.mjs'
  * Inserts new finds as `pending` for admin review.
  * Sends a summary email to admin when new opportunities are found.
  *
- * Usage:
- *   node scan_opportunities.mjs              # full scan + insert
- *   node scan_opportunities.mjs --dry-run    # scan only, no inserts
- *   node scan_opportunities.mjs --news-only  # only scan for news, skip opportunities
- *   node scan_opportunities.mjs --enrich     # scan + insert + Playwright enrichment
+ * Usage (opportunity writes are disabled by default; discovery is scanner/discover.mjs and
+ * re-verification is scanner/monitor.mjs):
+ *   node scan_opportunities.mjs --news-only --enrich   # the supported news path (daily-scan.yml)
+ *   node scan_opportunities.mjs --news-only            # only scan for news, skip opportunities
+ *   node scan_opportunities.mjs --dry-run              # scan only, no inserts
+ *   node scan_opportunities.mjs --allow-opportunity-writes [...]
+ *       # deliberate manual use of the legacy opportunity paths (default mode, --verify-only,
+ *       # --backfill-deadlines). Without this flag (or --news-only / --dry-run) the script exits 1.
  *
  * Requires .env.local with:
  *   NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY

@@ -31,7 +31,7 @@ async function main() {
   const now = new Date();
 
   // Failures to read are fatal: a report built from partial data would look healthier than it is.
-  const opportunities = await db.getAll('opportunities', 'select=id,title,status,health,focus,next_check_at,created_at,cycle_history');
+  const opportunities = await db.getAll('opportunities', 'select=id,title,status,"Apply:",health,focus,next_check_at,created_at,cycle_history');
   const since = new Date(now.getTime() - 30 * 86400000).toISOString();
   const runs = await db.get('scanner_runs', `select=job,started_at,finished_at,ok,counts,skipped_sources&started_at=gte.${since}&order=started_at.desc&limit=1000`);
 

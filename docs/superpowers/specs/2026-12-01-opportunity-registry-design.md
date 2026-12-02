@@ -62,7 +62,7 @@ New table `scanner_runs` (job, started_at, finished_at, ok, counts jsonb, skippe
 
 ### Jobs
 
-- **Discover** (2×/day, existing cron times): RSS, Gmail, web search, org pages → dedup → relevance gate → classifier assigns `focus` or rejects → insert as `pending` with `next_check_at = now` → quick enrichment. Writes a `scanner_runs` row including skipped sources.
+- **Discover** (2×/day, existing cron times): Gmail, web search, org pages (RSS stays on the news path) → dedup → relevance gate → classifier assigns `focus` or rejects → insert as `pending` with `next_check_at = now` → quick enrichment. Writes a `scanner_runs` row including skipped sources.
 - **Monitor** (more often, e.g. every 6h, small batches): selects `next_check_at <= now` ordered by urgency, re-fetches, updates fields/`content_hash`/`cycle_history`, sets the next `next_check_at` from the current cadence rules (≤30 days to deadline: weekly; >30 days: monthly; past/none: monthly reopen check). Failures back off exponentially up to a ceiling and set `health = unreachable`; they are never abandoned. No fixed per-run cap beyond a time budget.
 - **Health report** (weekly email to admin): counts by `health` and `focus`, entries not checked within SLA, new/reopened/closed this week, last successful run per job, skipped sources, and an alert if a job has not run in 48h.
 

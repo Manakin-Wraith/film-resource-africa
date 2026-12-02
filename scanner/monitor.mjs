@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { loadScannerConfig } from './lib/config.mjs';
 import { createDb, hasRegistryColumns, loadEnv, recordRun } from './lib/db.mjs';
 import { addCycle, formatDeadlineDate, isExcludedDomain, looksBlocked, parseDeadlineToDate, regexExtractFields, sanitizeDeadlineText, setExcludeDomains } from './lib/extract.mjs';
-import { computeHealth, isPdfUrl, nextCheckAfterFailure, nextCheckAt, selectDue } from './lib/schedule.mjs';
+import { computeHealth, isCheckableUrl, isMonitoredStatus, isPdfUrl, nextCheckAfterFailure, nextCheckAt, selectDue } from './lib/schedule.mjs';
 import { classifyCandidate, makeAnthropicCaller } from './lib/classify.mjs';
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -40,7 +40,13 @@ export function parseArgs(argv) {
 function failure(opp, now) {
   const count = (Number.isFinite(opp.check_fail_count) ? opp.check_fail_count : 0) + 1;
   const patch = { check_fail_count: count, next_check_at: nextCheckAfterFailure(count, now) };
-  patch.health = computeHealth({ ...opp, ...patch }, now);
+  // Health reflects connectivity only: our own transient flag must not mask 'unreachable' as 'needs_review'.
+  const ownFlag = opp.review_reason && TRANSIENT_REASON.test(opp.review_reason);
+  patch.health = computeHealth({ ...opp, ...patch, ...(ownFlag ? { review_reason: null } : {}) }, now);
+  // Persistent failure: put the row in front of a human (never a locked row, never over a different reason).
+  if (count >= 3 && opp.review_locked_at == null && (!opp.review_reason || ownFlag)) {
+    patch.review_reason = `source unreachable (${count} attempts)`;
+  }
   return { patch, outcome: 'failed' };
 }
 
@@ -181,6 +187,35 @@ export function summarizeRun(counts, { budgetExpired = false } = {}) {
   return { ok, skippedSources };
 }
 
+const NO_URL_REASON = 'no checkable URL — fix the Apply link';
+
+// Monitored rows whose Apply URL is empty or not http(s) can never be selected by selectDue.
+// Flag them for a human and push them out 30 days so they are not re-flagged every run.
+// Locked and unlocked rows get the same minimal patch (health, review_reason, next_check_at).
+export function planUncheckableFlags(rows, now = new Date()) {
+  const nowMs = now.getTime();
+  const plan = [];
+  for (const r of rows) {
+    if (!isMonitoredStatus(r.status) || isCheckableUrl(r['Apply:'])) continue;
+    if (r.next_check_at != null) {
+      const t = new Date(r.next_check_at).getTime();
+      if (!Number.isNaN(t) && t > nowMs) continue;   // already flagged and parked
+    }
+    plan.push({ id: r.id, locked: r.review_locked_at != null, patch: {
+      review_reason: NO_URL_REASON, health: 'needs_review', next_check_at: new Date(nowMs + 30 * DAY).toISOString(),
+    } });
+  }
+  return plan;
+}
+
+// An idle pass (nothing due) is still a successful run: record it so report.mjs does not raise a false ALERT.
+export async function finishIdleRun({ dryRun, registry, db, record = recordRun, startedAt, dueCount, extra = {} }) {
+  if (dryRun || !registry) return false;
+  const counts = { processed: 0, due: dueCount, unchanged: 0, changed: 0, reopened: 0, closed: 0, failed: 0, flagged: 0, write_errors: 0, remaining: 0, ...extra };
+  await record(db, { job: 'monitor', startedAt, finishedAt: new Date().toISOString(), ok: true, counts, skippedSources: [] });
+  return true;
+}
+
 // ─── CLI (only this part touches Supabase / Playwright) ───────────────────────────────────
 
 function makePlaywrightFetch(context) {
@@ -231,7 +266,24 @@ async function main() {
     queue = selectDue(rows, now, Infinity);
   }
   console.log(`   ${queue.length} row(s) to check of ${rows.length}.`);
-  if (!queue.length) return;
+
+  // Rows with no checkable URL never reach the queue: flag them for a human (registry only, not --ids).
+  const flagCounts = { flagged_uncheckable: 0, write_errors: 0 };
+  if (!ids && registry) {
+    for (const { id, locked, patch } of planUncheckableFlags(rows, now)) {
+      flagCounts.flagged_uncheckable++;
+      console.log(`  [${id}] no checkable URL → ${JSON.stringify(patch)}`);
+      if (dryRun) continue;
+      try { await db.update('opportunities', id, patch, locked ? '' : 'review_locked_at=is.null'); }
+      catch (err) { flagCounts.write_errors++; console.log(`    ✗ write failed: ${err.message.slice(0, 120)}`); }
+    }
+  }
+
+  if (!queue.length) {
+    try { await finishIdleRun({ dryRun, registry, db, startedAt, dueCount: 0, extra: { flagged_uncheckable: flagCounts.flagged_uncheckable, write_errors: flagCounts.write_errors } }); }
+    catch (err) { console.log(`   ⚠ could not record scanner_runs: ${err.message.slice(0, 120)}`); }
+    return;
+  }
 
   let chromium;
   try { ({ chromium } = await import('playwright')); } catch { throw new Error('Playwright is not installed; cannot read pages'); }
@@ -239,7 +291,7 @@ async function main() {
   const context = await browser.newContext({ userAgent: BROWSER_UA, viewport: { width: 1920, height: 1080 } });
   const deps = { fetchPage: makePlaywrightFetch(context), extractFields: makeExtractor(env.ANTHROPIC_API_KEY), isExcluded: isExcludedDomain };
 
-  const counts = { processed: 0, unchanged: 0, changed: 0, reopened: 0, closed: 0, failed: 0, flagged: 0, write_errors: 0 };
+  const counts = { processed: 0, unchanged: 0, changed: 0, reopened: 0, closed: 0, failed: 0, flagged: 0, write_errors: flagCounts.write_errors, flagged_uncheckable: flagCounts.flagged_uncheckable };
   const deadline = Date.now() + budgetMinutes * 60000;
   let done = 0, budgetExpired = false;
   try {

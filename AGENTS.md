@@ -7,7 +7,7 @@ The `opportunities` table is the registry. Each row has `focus` (`africa` | `ai`
 - Report: `node scanner/report.mjs [--dry-run]` builds the weekly health report; `--dry-run` prints it and sends/writes nothing.
 - Tests: `npm run test:scanner` (runs `node --test "scanner/test/**/*.test.mjs"`; use the glob form, the plain directory form fails on Node 24). Syntax check: `node --check scanner/*.mjs`.
 - Discovery and monitor still call external services. Check source pages for closed calls and past deadlines before recommending results. Gmail authentication failures leave newsletter coverage incomplete; report skipped sources rather than treating an otherwise successful run as comprehensive.
-- `scan_opportunities.mjs` is now only the news path (`--news-only --enrich`, run by `daily-scan.yml`). Do not use it for opportunities. `node --check scan_opportunities.mjs` validates it.
+- `scan_opportunities.mjs` is now only the news path (`--news-only --enrich`, run by `daily-scan.yml`). Do not use it for opportunities: it exits 1 without `--news-only` or `--dry-run` unless `--allow-opportunity-writes` is passed. `node --check scan_opportunities.mjs` validates it.
 
 # Spotlight article maintenance
 

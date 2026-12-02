@@ -1,6 +1,6 @@
 name: FRA Opportunity Discovery
 
-# Opportunity discovery (RSS, Gmail, web search, org pages) via scanner/discover.mjs.
+# Opportunity discovery (Gmail, web search, org pages; RSS stays on the news path) via scanner/discover.mjs.
 # Replaces the opportunity half of daily-scan.yml. Same cadence (8am / 8pm SAST);
 # the news path in daily-scan.yml is offset by 30 minutes so the two never start together.
 
@@ -13,6 +13,9 @@ on:
         description: 'Dry run (no Supabase writes, no emails)'
         type: boolean
         default: false
+
+permissions:
+  contents: read
 
 concurrency:
   group: fra-discover

@@ -154,7 +154,8 @@ function extractEmailBody(payload) {
   return '';
 }
 
-async function claudeExtractOpportunitiesFromEmail(apiKey, subject, from, body) {
+// Throws on API or parse failure so scanGmail records a skipped-source line (never a silent []).
+export async function claudeExtractOpportunitiesFromEmail(apiKey, subject, from, body, fetchImpl = nativeFetch) {
   if (!apiKey || !body || body.length < 80) return [];
   const prompt = `Extract all film and media opportunities from this email newsletter.
 
@@ -181,18 +182,16 @@ Rules:
 - Skip news items, unsubscribe links, footers, generic promotional copy
 - Return [] if nothing relevant
 - Maximum 6 items per email`;
-  try {
-    const res = await nativeFetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const m = (data.content?.[0]?.text?.trim() || '').match(/\[[\s\S]*\]/);
-    return m ? JSON.parse(m[0]) : [];
-  } catch { return []; }
+  const res = await fetchImpl('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!res.ok) throw new Error(`Anthropic API ${res.status}`);
+  const data = await res.json();
+  const m = (data.content?.[0]?.text?.trim() || '').match(/\[[\s\S]*\]/);
+  return m ? JSON.parse(m[0]) : [];
 }
 
 // Returns { items, skipped } — failures are reported, not swallowed.
@@ -495,10 +494,22 @@ export function buildRunCounts(counts, newRejected) {
   return { ...counts, rejectedUrls: mergeRejectedUrls([], newRejected) };
 }
 
+// Classifier health for the run: any API/parse failure is reported; a run in which every attempted
+// classification errored is not ok (likely an API outage or bad key), not a clean empty run.
+export function summarizeClassifier(counts) {
+  const errors = counts.classifier_errors || 0;
+  const attempted = counts.classified || 0;
+  if (errors === 0) return { ok: true, skipped: [] };
+  return {
+    ok: !(attempted > 0 && errors >= attempted),
+    skipped: [`classifier: ${errors} of ${attempted} classifications failed (Claude API error or unparseable output); those candidates will be retried next run`],
+  };
+}
+
 // Writes the scanner_runs row; never in dry-run. Returns true when a row was written.
-export async function finishRun({ dryRun, db, record = recordRun, startedAt, counts, newRejected, skippedSources }) {
+export async function finishRun({ dryRun, db, record = recordRun, startedAt, counts, newRejected, skippedSources, ok = true }) {
   if (dryRun) return false;
-  await record(db, { job: 'discover', startedAt, finishedAt: new Date().toISOString(), ok: true, counts: buildRunCounts(counts, newRejected), skippedSources });
+  await record(db, { job: 'discover', startedAt, finishedAt: new Date().toISOString(), ok, counts: buildRunCounts(counts, newRejected), skippedSources });
   return true;
 }
 
@@ -519,7 +530,8 @@ export async function loadRejectedMemory(db) {
 // Only deterministic rejections carry a rejectUrl (remembered across runs); dead URLs and unreadable
 // pages are transient and are retried next run.
 // Pre-insert screening up to and including the classifier. Returns
-// { ok:true, pageText, cls } or { ok:false, reason, kind:'reject'|'dead'|'known', rejectUrl }.
+// { ok:true, pageText, cls } or { ok:false, reason, kind:'reject'|'dead'|'known'|'error', rejectUrl, classified? }.
+// kind 'error' (classifier API/parse failure) is transient: no rejectUrl, retried next run.
 // Known-rejected URLs are skipped before any page fetch or Claude call.
 export async function screenCandidate(item, deps) {
   const { rejectedSet = new Set(), validateUrl: validate = validateUrl, fetchPageText: fetchText = fetchPageText, callClaude } = deps;
@@ -533,11 +545,12 @@ export async function screenCandidate(item, deps) {
   const pageText = await fetchText(item.url);
   if (!pageText) return { ok: false, kind: 'reject', reason: 'page unreadable / bot-blocked — cannot classify', rejectUrl: null };
   const cls = await classifyCandidate({ title: item.title, snippet: item.snippet, pageText, url: item.url }, { callClaude });
+  if (cls.error) return { ok: false, kind: 'error', reason: 'classifier error (Claude API or unparseable output) — will retry', rejectUrl: null, classified: true };
   if (!cls.isOpportunity) {
     const why = cls.fields._isActualOpportunity === false ? 'not an opportunity — blog/list/directory' : 'rejected by classifier (no film/media focus, or unparseable)';
-    return { ok: false, kind: 'reject', reason: why, rejectUrl: key };
+    return { ok: false, kind: 'reject', reason: why, rejectUrl: key, classified: true };
   }
-  return { ok: true, pageText, cls };
+  return { ok: true, pageText, cls, classified: true };
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────
@@ -560,7 +573,7 @@ async function main() {
   console.log(`   Mode: ${dryRun ? 'DRY RUN (no writes, no email, no logo downloads)' : 'LIVE'}${limit ? `, limit ${limit}` : ''}; registry columns: ${registry ? 'yes' : 'no (focus/next_check_at not written)'}`);
 
   const skippedSources = [];
-  const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0 };
+  const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0, classified: 0, classifier_errors: 0 };
 
   console.log('\n📦 Loading existing data...');
   const opps = await db.getAll('opportunities', 'select=title,"Apply:"');
@@ -624,9 +637,12 @@ async function main() {
     counts.processed++;
     const tag = item.title.slice(0, 55);
     const screen = await screenCandidate(item, { rejectedSet: memory.urls, callClaude });
+    if (screen.classified) counts.classified++;
     if (!screen.ok) {
       console.log(`  ✗ SKIP (${screen.reason}): ${tag}`);
-      if (screen.kind === 'dead') counts.dead_url++; else counts.rejected++;
+      if (screen.kind === 'dead') counts.dead_url++;
+      else if (screen.kind === 'error') counts.classifier_errors++;
+      else counts.rejected++;
       if (screen.rejectUrl) newRejected.push(screen.rejectUrl);
       continue;
     }
@@ -667,6 +683,9 @@ async function main() {
     }
   }
 
+  const clsHealth = summarizeClassifier(counts);
+  skippedSources.push(...clsHealth.skipped);
+
   console.log('\n' + '─'.repeat(60));
   console.log(`📊 DISCOVERY SUMMARY — ${JSON.stringify(counts)}`);
   if (skippedSources.length) console.log(`   Skipped sources (${skippedSources.length}):\n   - ${skippedSources.join('\n   - ')}`);
@@ -674,7 +693,7 @@ async function main() {
 
   if (!dryRun) {
     try {
-      await finishRun({ dryRun, db, startedAt, counts, newRejected, skippedSources });
+      await finishRun({ dryRun, db, startedAt, counts, newRejected, skippedSources, ok: clsHealth.ok });
     } catch (err) {
       console.log(`  ✗ Could not record scanner_runs row: ${err.message}`);
     }

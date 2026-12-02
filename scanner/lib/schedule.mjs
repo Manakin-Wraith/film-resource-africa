@@ -46,18 +46,21 @@ export function isPdfUrl(url) {
   return String(url || '').trim().split(/[?#]/)[0].toLowerCase().endsWith('.pdf');
 }
 
-function isCheckableUrl(url) {
+export function isCheckableUrl(url) {
   const u = typeof url === 'string' ? url.trim() : '';
   if (!u || !/^https?:\/\//i.test(u)) return false;
   return true;
 }
+
+// Whether the monitor is expected to keep re-checking rows in this status.
+export const isMonitoredStatus = (status) => ELIGIBLE_STATUSES.has(status);
 
 // Rows due for re-verification: eligible status, checkable URL, and next_check_at null or <= now.
 // Order: closing-soon first, then oldest last_verified_at (null counts as oldest).
 export function selectDue(rows, now, limit) {
   const nowMs = toMs(now);
   const due = rows.filter((r) => {
-    if (!ELIGIBLE_STATUSES.has(r.status)) return false;
+    if (!isMonitoredStatus(r.status)) return false;
     if (!isCheckableUrl(r['Apply:'])) return false;
     if (r.next_check_at == null) return true;
     const t = toMs(r.next_check_at);

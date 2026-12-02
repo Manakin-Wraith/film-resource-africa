@@ -75,3 +75,17 @@ test('makeAnthropicCaller posts to the Messages API with claude-sonnet-4-6', asy
   assert.equal(JSON.parse(seen.init.body).model, 'claude-sonnet-4-6');
   assert.equal(seen.init.headers['x-api-key'], 'KEY');
 });
+
+test('I1 API failure and unparseable output are errors, distinct from a genuine rejection', async () => {
+  const thrown = await classifyCandidate(cand, { callClaude: async () => { throw new Error('Anthropic API 529'); } });
+  assert.equal(thrown.error, true);
+  assert.equal(thrown.isOpportunity, false);
+  const garbage = await classifyCandidate(cand, { callClaude: async () => 'sorry, no json here' });
+  assert.equal(garbage.error, true);
+  const badJson = await classifyCandidate(cand, { callClaude: async () => '{not: json}' });
+  assert.equal(badJson.error, true);
+  const real = await classifyCandidate(cand, { callClaude: fake({ is_actual_opportunity: false }) });
+  assert.equal(real.error, undefined);
+  const noFocus = await classifyCandidate(cand, { callClaude: fake({}) });
+  assert.equal(noFocus.error, undefined);
+});

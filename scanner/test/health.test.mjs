@@ -7,7 +7,7 @@ const HOUR = 3600000;
 const NOW = new Date('2026-12-08T12:00:00Z');
 const ago = (ms) => new Date(NOW.getTime() - ms).toISOString();
 const opp = (o = {}) => ({
-  id: 1, title: 'Fund', status: 'approved', health: 'ok', focus: 'africa',
+  id: 1, title: 'Fund', status: 'approved', health: 'ok', focus: 'africa', 'Apply:': 'https://fund.example/apply',
   next_check_at: ago(-DAY), created_at: ago(30 * DAY), cycle_history: [], ...o,
 });
 const run = (o = {}) => ({ job: 'discover', started_at: ago(HOUR), finished_at: ago(HOUR), ok: true, counts: {}, skipped_sources: [], ...o });
@@ -107,4 +107,14 @@ test('sendEmail posts to Resend with the scanner admin sender and address; throw
   assert.deepEqual(body.to, TO);
   await assert.rejects(sendEmail({}, { subject: 's', html: 'h' }, async () => ({ ok: true })), /RESEND_API_KEY/);
   await assert.rejects(sendEmail({ RESEND_API_KEY: 'k' }, { subject: 's', html: 'h' }, async () => ({ ok: false, status: 500, text: async () => 'x' })), /500/);
+});
+
+test('I3 rows with an uncheckable Apply URL are not counted overdue (the monitor can never select them)', () => {
+  const s = buildHealthSummary({ opportunities: [
+    opp({ id: 1, next_check_at: ago(5 * DAY), 'Apply:': 'https://a.org/x' }),
+    opp({ id: 2, next_check_at: ago(5 * DAY), 'Apply:': '' }),
+    opp({ id: 3, next_check_at: null, 'Apply:': 'mailto:a@b.org' }),
+    opp({ id: 4, next_check_at: ago(5 * DAY), 'Apply:': null }),
+  ], runs: [], now: NOW });
+  assert.deepEqual(s.overdue.map(r => r.id), [1]);
 });

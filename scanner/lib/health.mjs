@@ -8,8 +8,7 @@ export const MISSING_AFTER_HOURS = 48;
 // (the monitor runs every 6h, so 2 days means several missed passes). A null next_check_at on a live row counts too.
 export const OVERDUE_DAYS = 2;
 const WEEK_DAYS = 7;
-// Rows the monitor is expected to keep checking (matches schedule.mjs eligibility).
-const MONITORED = new Set(['approved', 'pending', 'closed', 'expired', 'unverified', 'needs_enrichment']);
+import { isCheckableUrl, isMonitoredStatus } from './schedule.mjs';
 
 const ms = (v) => (v instanceof Date ? v.getTime() : new Date(v).getTime());
 const tally = (rows, key) => rows.reduce((acc, r) => { const k = r[key] || 'unknown'; acc[k] = (acc[k] || 0) + 1; return acc; }, {});
@@ -21,7 +20,8 @@ export function buildHealthSummary({ opportunities = [], runs = [], now = new Da
   const weekAgo = nowMs - WEEK_DAYS * DAY;
   const opps = opportunities || [];
 
-  const overdue = opps.filter(o => MONITORED.has(o.status)
+  const overdue = opps.filter(o => isMonitoredStatus(o.status)
+    && isCheckableUrl(o['Apply:'])   // uncheckable rows are never selected by selectDue; the monitor flags them for a human instead
     && (o.next_check_at == null || ms(o.next_check_at) < nowMs - OVERDUE_DAYS * DAY));
   const newThisWeek = opps.filter(o => o.created_at && ms(o.created_at) >= weekAgo);
   const reopened = opps.filter(o => cycleSince(o, 'reopen', weekAgo));

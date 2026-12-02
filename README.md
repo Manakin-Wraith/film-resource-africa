@@ -87,8 +87,9 @@ The sections below describe the news scanner (`scan_opportunities.mjs`).
 ### Usage
 
 ```bash
-# Full scan + insert (legacy; opportunities now come from scanner/discover.mjs)
-node scan_opportunities.mjs
+# Full scan + insert: disabled by default (opportunities now come from scanner/discover.mjs).
+# Exits 1 unless --news-only, --dry-run or --allow-opportunity-writes is passed.
+node scan_opportunities.mjs --allow-opportunity-writes
 
 # Scan only, no database writes
 node scan_opportunities.mjs --dry-run
@@ -97,7 +98,7 @@ node scan_opportunities.mjs --dry-run
 node scan_opportunities.mjs --news-only
 
 # Scan + insert + Playwright enrichment pass
-node scan_opportunities.mjs --enrich
+node scan_opportunities.mjs --news-only --enrich
 ```
 
 ### Playwright Enrichment (`--enrich`)

@@ -45,22 +45,26 @@ Rules:
 
 const REJECTED = (fields = {}) => ({ isOpportunity: false, africa: false, ai: false, focus: null, fields });
 
+// Transient failure (API error or unparseable output): distinct from a genuine rejection so callers
+// neither blacklist the URL nor report the run as clean.
+const ERRORED = () => ({ error: true, kind: 'error', isOpportunity: false, africa: false, ai: false, focus: null, fields: {} });
+
 export async function classifyCandidate(candidate, { callClaude } = {}) {
   let raw;
   try {
     raw = await callClaude(buildClassifyPrompt(candidate));
   } catch {
-    return REJECTED();
+    return ERRORED();
   }
   let parsed;
   try {
     const m = String(raw ?? '').match(/\{[\s\S]*\}/);
-    if (!m) return REJECTED();
+    if (!m) return ERRORED();
     parsed = JSON.parse(m[0]);
   } catch {
-    return REJECTED();
+    return ERRORED();
   }
-  if (!parsed || typeof parsed !== 'object') return REJECTED();
+  if (!parsed || typeof parsed !== 'object') return ERRORED();
 
   const pageText = candidate.pageText || '';
   const fields = {

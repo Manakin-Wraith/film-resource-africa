@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processOpportunity, parseArgs, summarizeRun } from '../monitor.mjs';
-import { selectDue } from '../lib/schedule.mjs';
+import { processOpportunity, parseArgs, summarizeRun, finishIdleRun, planUncheckableFlags } from '../monitor.mjs';
+import { selectDue, isCheckableUrl } from '../lib/schedule.mjs';
 import { sanitizeDeadlineText } from '../lib/extract.mjs';
 
 const DAY = 86400000;
@@ -283,4 +283,71 @@ test('I4 summarizeRun: budget expiry with remaining rows is reported (and not ok
   const s = summarizeRun({ processed: 10, failed: 0, write_errors: 0, remaining: 7 }, { budgetExpired: true });
   assert.equal(s.ok, false);
   assert.match(s.skippedSources.join(' '), /budget expired.*7/);
+});
+
+test('I2 idle run (nothing due) records ok:true with processed 0 and the due count; never in dry-run or without registry', async () => {
+  const calls = [];
+  const record = async (_d, row) => { calls.push(row); };
+  assert.equal(await finishIdleRun({ dryRun: true, registry: true, db: {}, record, startedAt: 's', dueCount: 0 }), false);
+  assert.equal(await finishIdleRun({ dryRun: false, registry: false, db: {}, record, startedAt: 's', dueCount: 0 }), false);
+  assert.equal(calls.length, 0);
+  assert.equal(await finishIdleRun({ dryRun: false, registry: true, db: {}, record, startedAt: 's', dueCount: 0 }), true);
+  assert.equal(calls[0].job, 'monitor');
+  assert.equal(calls[0].ok, true);
+  assert.equal(calls[0].counts.processed, 0);
+  assert.equal(calls[0].counts.due, 0);
+});
+
+test('I3 planUncheckableFlags: monitored rows with empty/non-http Apply are flagged +30d; others ignored', () => {
+  const rows = [
+    baseOpp({ id: 1, 'Apply:': '' }),
+    baseOpp({ id: 2, 'Apply:': 'mailto:a@b.org' }),
+    baseOpp({ id: 3, 'Apply:': 'ftp://x.org' }),
+    baseOpp({ id: 4 }),
+    baseOpp({ id: 5, 'Apply:': '', status: 'rejected' }),
+    baseOpp({ id: 6, 'Apply:': null, review_locked_at: '2026-11-01T00:00:00Z', check_fail_count: 2 }),
+    baseOpp({ id: 7, 'Apply:': '', next_check_at: isoPlusDays(20) }),
+    baseOpp({ id: 8, 'Apply:': '', next_check_at: isoPlusDays(-1), check_fail_count: 1 }),
+  ];
+  const plan = planUncheckableFlags(rows, NOW);
+  assert.deepEqual(plan.map(p => p.id), [1, 2, 3, 6, 8]);
+  for (const p of plan) {
+    assert.equal(p.patch.review_reason, 'no checkable URL — fix the Apply link');
+    assert.equal(p.patch.health, 'needs_review');
+    assert.equal(daysFromNow(p.patch.next_check_at), 30);
+    assert.deepEqual(Object.keys(p.patch).sort(), ['health', 'next_check_at', 'review_reason']);
+  }
+});
+
+test('I3 isCheckableUrl is the shared test selectDue uses', () => {
+  assert.equal(isCheckableUrl(' https://a.org/x '), true);
+  assert.equal(isCheckableUrl('HTTP://a.org'), true);
+  assert.equal(isCheckableUrl('mailto:a@b.org'), false);
+  assert.equal(isCheckableUrl(''), false);
+  assert.equal(isCheckableUrl(null), false);
+});
+
+test('I4 3rd consecutive failure on an unlocked row sets review_reason; 2nd does not', async () => {
+  const third = await processOpportunity(baseOpp({ check_fail_count: 2 }), { fetchPage: fetchFail, now: NOW });
+  assert.equal(third.patch.review_reason, 'source unreachable (3 attempts)');
+  assert.equal(third.patch.health, 'unreachable');
+  const second = await processOpportunity(baseOpp({ check_fail_count: 1 }), { fetchPage: fetchFail, now: NOW });
+  assert.equal(second.patch.review_reason, undefined);
+  const fifth = await processOpportunity(baseOpp({ check_fail_count: 4, review_reason: 'source unreachable (4 attempts)' }), { fetchPage: fetchFail, now: NOW });
+  assert.equal(fifth.patch.review_reason, 'source unreachable (5 attempts)');
+});
+
+test('I4 failure never overwrites a different review_reason, and never touches a locked row', async () => {
+  const other = await processOpportunity(baseOpp({ check_fail_count: 5, review_reason: 'cycle reopened — verify before publishing' }), { fetchPage: fetchFail, now: NOW });
+  assert.equal(other.patch.review_reason, undefined);
+  const locked = await processOpportunity(baseOpp({ check_fail_count: 5, review_locked_at: '2026-11-01T00:00:00Z' }), { fetchPage: fetchFail, now: NOW });
+  assert.equal(locked.patch.review_reason, undefined);
+  assert.equal(locked.patch.check_fail_count, 6);
+  assert.equal(locked.patch.health, 'unreachable');
+});
+
+test('I4 an unreachable flag is cleared by a successful re-read', async () => {
+  const r = await processOpportunity(baseOpp({ check_fail_count: 3, review_reason: 'source unreachable (3 attempts)' }), { fetchPage: fetchOk('Deadline: 15 December 2026'), now: NOW });
+  assert.equal(r.patch.review_reason, null);
+  assert.equal(r.patch.check_fail_count, 0);
 });

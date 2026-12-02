@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP } from '../discover.mjs';
+import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP, summarizeClassifier, claudeExtractOpportunitiesFromEmail } from '../discover.mjs';
 import { isDuplicate, normalizeUrl } from '../lib/dedup.mjs';
 import { setExcludeDomains } from '../lib/extract.mjs';
 
@@ -138,4 +138,45 @@ test('known URLs are filtered before batching so fresh candidates fill the batch
   const out = selectFreshCandidates(collected, { oppTitles: new Set(), newsTitles: new Set(), knownUrls: [new Set(['old.org/x']), new Set(), remembered] });
   assert.deepEqual(out.map(i => i.title), ['Fresh Fund Alpha']);
   assert.equal(out.slice(0, 15).length, 1);
+});
+
+test('I1 classifier error is transient: no rejectUrl, kind error, still counted as classified', async () => {
+  const deps = { rejectedSet: new Set(), validateUrl: async () => true, fetchPageText: async () => 'page text',
+    callClaude: async () => { throw new Error('Anthropic API 500'); } };
+  const r = await screenCandidate({ title: 'T', url: 'https://fresh.org/call' }, deps);
+  assert.equal(r.ok, false);
+  assert.equal(r.kind, 'error');
+  assert.equal(r.rejectUrl, null);
+  assert.equal(r.classified, true);
+  const rej = await screenCandidate({ title: 'T', url: 'https://fresh.org/c2' }, { ...deps, callClaude: async () => JSON.stringify({ is_actual_opportunity: false }) });
+  assert.equal(rej.kind, 'reject');
+  assert.equal(rej.classified, true);
+});
+
+test('I1 summarizeClassifier: errors are reported; all-errored run is not ok; mixed run is ok', () => {
+  assert.deepEqual(summarizeClassifier({ classified: 0, classifier_errors: 0 }), { ok: true, skipped: [] });
+  const mixed = summarizeClassifier({ classified: 4, classifier_errors: 1 });
+  assert.equal(mixed.ok, true);
+  assert.match(mixed.skipped[0], /1 of 4 classifications failed/);
+  const all = summarizeClassifier({ classified: 3, classifier_errors: 3 });
+  assert.equal(all.ok, false);
+  assert.equal(all.skipped.length, 1);
+  assert.equal(summarizeClassifier({ classified: 0, classifier_errors: 0 }).ok, true);
+});
+
+test('I1 finishRun records ok:false when told', async () => {
+  const calls = [];
+  await finishRun({ dryRun: false, db: {}, record: async (_d, row) => { calls.push(row); }, startedAt: 's', counts: {}, newRejected: [], skippedSources: ['x'], ok: false });
+  assert.equal(calls[0].ok, false);
+  await finishRun({ dryRun: false, db: {}, record: async (_d, row) => { calls.push(row); }, startedAt: 's', counts: {}, newRejected: [], skippedSources: [] });
+  assert.equal(calls[1].ok, true);
+});
+
+test('I1 Gmail extractor surfaces API failure instead of returning []', async () => {
+  const body = 'x'.repeat(200);
+  await assert.rejects(claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: false, status: 529 })), /529/);
+  await assert.rejects(claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: true, json: async () => ({ content: [{ text: '[{broken]' }] }) })));
+  const good = await claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: true, json: async () => ({ content: [{ text: '[{"title":"A"}]' }] }) }));
+  assert.equal(good[0].title, 'A');
+  assert.deepEqual(await claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: true, json: async () => ({ content: [{ text: '[]' }] }) })), []);
 });
