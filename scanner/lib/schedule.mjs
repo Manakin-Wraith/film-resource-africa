@@ -36,15 +36,20 @@ export function nextCheckAt(opp, now = new Date()) {
 
 // Exponential backoff after a failed check: 2^n days, capped at 14.
 export function nextCheckAfterFailure(failCount, now = new Date()) {
-  const days = Math.min(2 ** failCount, 14);
+  const n = Number.isFinite(failCount) && failCount > 0 ? failCount : 0;  // undefined/NaN/negative -> 0
+  const days = Math.min(2 ** n, 14);
   return new Date(toMs(now) + days * DAY).toISOString();
 }
 
 // A URL is checkable when it is http(s) and not a PDF (query string and fragment ignored).
+export function isPdfUrl(url) {
+  return String(url || '').trim().split(/[?#]/)[0].toLowerCase().endsWith('.pdf');
+}
+
 function isCheckableUrl(url) {
-  if (!url || !/^https?:\/\//i.test(url)) return false;
-  const path = url.split(/[?#]/)[0].toLowerCase();
-  return !path.endsWith('.pdf');
+  const u = typeof url === 'string' ? url.trim() : '';
+  if (!u || !/^https?:\/\//i.test(u)) return false;
+  return !isPdfUrl(u);
 }
 
 // Rows due for re-verification: eligible status, checkable URL, and next_check_at null or <= now.
@@ -54,7 +59,9 @@ export function selectDue(rows, now, limit) {
   const due = rows.filter((r) => {
     if (!ELIGIBLE_STATUSES.has(r.status)) return false;
     if (!isCheckableUrl(r['Apply:'])) return false;
-    return r.next_check_at == null || toMs(r.next_check_at) <= nowMs;
+    if (r.next_check_at == null) return true;
+    const t = toMs(r.next_check_at);
+    return Number.isNaN(t) || t <= nowMs;   // unparseable timestamp = due, so the row can't get stuck
   });
   const lastV = (r) => (r.last_verified_at ? toMs(r.last_verified_at) : -Infinity);
   due.sort((a, b) => {
@@ -73,6 +80,7 @@ export function computeHealth(opp, now = new Date()) {
   if (!opp.last_verified_at) return 'stale';
   const nowMs = toMs(now);
   const ageDays = (nowMs - toMs(opp.last_verified_at)) / DAY;
+  if (Number.isNaN(ageDays)) return 'stale';   // unparseable last_verified_at: never 'ok', needs a fresh check
   if (ageDays > 2 * cadenceDays(opp, nowMs)) return 'stale';
   return 'ok';
 }

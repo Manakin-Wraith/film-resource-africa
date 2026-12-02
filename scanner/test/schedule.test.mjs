@@ -136,3 +136,46 @@ test('computeHealth: stale when older than 2x cadence (7d cadence when closing s
 test('computeHealth: returns ok for a recently verified opportunity', () => {
   assert.equal(computeHealth({ check_fail_count: 0, last_verified_at: plusDays(-1) + 'T00:00:00Z' }, NOW), 'ok');
 });
+
+// ── hardening (Task 6) ───────────────────────────────────────────────────────
+test('nextCheckAfterFailure: undefined/NaN/negative failCount treated as 0 (no throw)', () => {
+  for (const bad of [undefined, null, NaN, 'x', -3]) {
+    assert.equal(daysBetween(nextCheckAfterFailure(bad, NOW)), 1, String(bad));
+  }
+});
+
+test('nextCheckAt: deadline exactly 30 days away counts as closing soon (7d cadence)', () => {
+  assert.equal(nextCheckAt({ deadline_date: plusDays(30) }, NOW), isoPlusDays(7));
+  assert.equal(nextCheckAt({ deadline_date: plusDays(31) }, NOW), isoPlusDays(30));
+});
+
+test('nextCheckAt: deadline today counts as closing soon (7d cadence)', () => {
+  assert.equal(nextCheckAt({ deadline_date: plusDays(0) }, NOW), isoPlusDays(7));
+  const lateToday = new Date('2026-12-01T18:30:00Z');
+  assert.equal(nextCheckAt({ deadline_date: '2026-12-01' }, lateToday), new Date(lateToday.getTime() + 7 * DAY).toISOString());
+});
+
+test('selectDue: unparseable next_check_at is treated as due (not stuck)', () => {
+  const rows = [
+    { id: 1, status: 'approved', 'Apply:': 'https://a.example/x', next_check_at: 'garbage' },
+    { id: 2, status: 'approved', 'Apply:': 'https://a.example/y', next_check_at: isoPlusDays(5) },
+  ];
+  assert.deepEqual(selectDue(rows, NOW, 10).map(r => r.id), [1]);
+});
+
+test('selectDue: URL with surrounding whitespace is trimmed before .pdf/http checks', () => {
+  const rows = [
+    { id: 1, status: 'approved', 'Apply:': '  https://a.example/call.PDF ', next_check_at: null },
+    { id: 2, status: 'approved', 'Apply:': '  https://a.example/call ', next_check_at: null },
+    { id: 3, status: 'approved', 'Apply:': 'https://a.example/call.pdf?x=1#p ', next_check_at: null },
+  ];
+  assert.deepEqual(selectDue(rows, NOW, 10).map(r => r.id), [2]);
+});
+
+test('computeHealth: unparseable last_verified_at is never ok -> stale (needs a fresh check)', () => {
+  assert.equal(computeHealth({ check_fail_count: 0, last_verified_at: 'not-a-date' }, NOW), 'stale');
+});
+
+test('computeHealth: undefined check_fail_count is treated as 0', () => {
+  assert.equal(computeHealth({ last_verified_at: plusDays(-1) + 'T00:00:00Z' }, NOW), 'ok');
+});
