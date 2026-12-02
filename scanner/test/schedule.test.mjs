@@ -180,3 +180,52 @@ test('computeHealth: unparseable last_verified_at is never ok -> stale (needs a 
 test('computeHealth: undefined check_fail_count is treated as 0', () => {
   assert.equal(computeHealth({ last_verified_at: plusDays(-1) + 'T00:00:00Z' }, NOW), 'ok');
 });
+
+import { normalizeApplyUrl, isCheckableUrl, isPdfUrl } from '../lib/schedule.mjs';
+import { urlKey as discoverUrlKey } from '../discover.mjs';
+
+test('normalizeApplyUrl: real prod shapes normalise (scheme-less host, host/path, label + URL)', () => {
+  const table = [
+    ['jcctunisie.org', 'https://jcctunisie.org'],
+    ['afriff.com', 'https://afriff.com'],
+    ['cphdox.dk', 'https://cphdox.dk'],
+    ['fespaco.bf', 'https://fespaco.bf'],
+    ['berlinale.de/en/wcf', 'https://berlinale.de/en/wcf'],
+    ['durbanfilmmart.co.za/talents-durban', 'https://durbanfilmmart.co.za/talents-durban'],
+    ['sundance.org/programs/episodic-story-lab', 'https://sundance.org/programs/episodic-story-lab'],
+    ['itvs.org/funds/open-call', 'https://itvs.org/funds/open-call'],
+    ['seriesmania.com/forum', 'https://seriesmania.com/forum'],
+    ['  x.org/call?id=1#top ', 'https://x.org/call?id=1#top'],
+    ['Projects in Development: https://sundance.org/programs/pid.', 'https://sundance.org/programs/pid'],
+    ['See https://a.org/x and https://b.org/y', 'https://a.org/x'],
+    ['https://ok.example/apply', 'https://ok.example/apply'],
+    ['HTTP://UPPER.example/a', 'HTTP://UPPER.example/a'],
+  ];
+  for (const [raw, want] of table) assert.equal(normalizeApplyUrl(raw), want, raw);
+});
+
+test('normalizeApplyUrl: truly uncheckable values stay null', () => {
+  for (const raw of ['', '   ', null, undefined, 42, 'TBC', 'Email info@x.org', 'info@x.org', 'mailto:a@b.org', 'tel:+27111234567', '+27 11 123 4567', '0111234567',
+    'see website', 'Apply via the festival website', 'ftp://x.org', 'javascript:alert(1)', 'x', 'To be confirmed.']) {
+    assert.equal(normalizeApplyUrl(raw), null, String(raw));
+  }
+});
+
+test('normalised Apply values are checkable, selected by selectDue, and PDFs still reach the PDF branch', () => {
+  assert.equal(isCheckableUrl('afriff.com'), true);
+  assert.equal(isCheckableUrl('see website'), false);
+  const rows = [
+    { id: 1, status: 'approved', 'Apply:': 'fespaco.bf', next_check_at: null },
+    { id: 2, status: 'approved', 'Apply:': 'Projects: https://su.org/p', next_check_at: null },
+    { id: 3, status: 'approved', 'Apply:': 'TBC', next_check_at: null },
+  ];
+  assert.deepEqual(selectDue(rows, NOW, 10).map(r => r.id), [1, 2]);
+  assert.equal(isPdfUrl(normalizeApplyUrl('x.org/call.pdf')), true);
+});
+
+test('stored Apply values and known-URL dedupe keys are not changed by normalisation', () => {
+  const row = { 'Apply:': 'afriff.com' };
+  normalizeApplyUrl(row['Apply:']);
+  assert.equal(row['Apply:'], 'afriff.com');
+  assert.equal(discoverUrlKey('https://www.afriff.com/'), 'afriff.com');
+});

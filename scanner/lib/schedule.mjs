@@ -46,10 +46,27 @@ export function isPdfUrl(url) {
   return String(url || '').trim().split(/[?#]/)[0].toLowerCase().endsWith('.pdf');
 }
 
+// The URL the monitor fetches for a stored "Apply:" value; the stored value itself is never changed.
+//   'https://x.org/a'                      -> as is
+//   'Projects in Development: https://x.org/p' -> the first embedded http(s) URL
+//   'x.org', 'x.org/call?id=1'             -> 'https://x.org...' (bare host or host/path)
+//   '', 'TBC', 'info@x.org', 'see website', 'mailto:..', phone numbers, other sentences -> null
+const BARE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i;
+export function normalizeApplyUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim();
+  if (!t) return null;
+  const embedded = t.match(/https?:\/\/[^\s<>"']+/i);
+  if (embedded) return embedded[0].replace(/[.,;:)\]]+$/, '');
+  if (/\s/.test(t) || /^(?:mailto|tel):/i.test(t)) return null;
+  const host = t.split(/[/?#]/)[0];
+  if (host.includes('@') || !BARE_HOST.test(t)) return null;
+  return `https://${t}`;
+}
+
+// Checkable = a fetchable URL can be derived from the stored value. PDFs are included: the monitor flags them.
 export function isCheckableUrl(url) {
-  const u = typeof url === 'string' ? url.trim() : '';
-  if (!u || !/^https?:\/\//i.test(u)) return false;
-  return true;
+  return normalizeApplyUrl(url) !== null;
 }
 
 // Whether the monitor is expected to keep re-checking rows in this status.

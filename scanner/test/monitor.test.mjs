@@ -351,3 +351,26 @@ test('I4 an unreachable flag is cleared by a successful re-read', async () => {
   assert.equal(r.patch.review_reason, null);
   assert.equal(r.patch.check_fail_count, 0);
 });
+
+test('monitor fetches the normalised URL for scheme-less / labelled Apply values and never rewrites the stored value', async () => {
+  const seen = [];
+  const opp = baseOpp({ 'Apply:': 'durbanfilmmart.co.za/talents-durban' });
+  await processOpportunity(opp, { fetchPage: async (u) => { seen.push(u); return { text: 'x'.repeat(200) }; }, now: NOW });
+  await processOpportunity(baseOpp({ 'Apply:': 'Projects in Development: https://su.org/p' }), { fetchPage: async (u) => { seen.push(u); return { text: 'x'.repeat(200) }; }, now: NOW });
+  assert.deepEqual(seen, ['https://durbanfilmmart.co.za/talents-durban', 'https://su.org/p']);
+  assert.equal(opp['Apply:'], 'durbanfilmmart.co.za/talents-durban');
+  const pdf = await processOpportunity(baseOpp({ 'Apply:': 'x.org/call.pdf' }), { fetchPage: async () => { throw new Error('must not fetch'); }, now: NOW });
+  assert.equal(pdf.outcome, 'flagged');
+  assert.match(pdf.patch.review_reason, /PDF/);
+});
+
+test('planUncheckableFlags: scheme-less / labelled values are not flagged; truly uncheckable ones are', () => {
+  const rows = [
+    baseOpp({ id: 1, 'Apply:': 'afriff.com' }),
+    baseOpp({ id: 2, 'Apply:': 'Projects in Development: https://su.org/p' }),
+    baseOpp({ id: 3, 'Apply:': 'see website' }),
+    baseOpp({ id: 4, 'Apply:': 'Email info@x.org' }),
+    baseOpp({ id: 5, 'Apply:': 'TBC' }),
+  ];
+  assert.deepEqual(planUncheckableFlags(rows, NOW).map(p => p.id), [3, 4, 5]);
+});

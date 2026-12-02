@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { loadScannerConfig } from './lib/config.mjs';
 import { createDb, hasRegistryColumns, loadEnv, recordRun } from './lib/db.mjs';
 import { addCycle, formatDeadlineDate, isExcludedDomain, looksBlocked, parseDeadlineToDate, regexExtractFields, sanitizeDeadlineText, setExcludeDomains } from './lib/extract.mjs';
-import { computeHealth, isCheckableUrl, isMonitoredStatus, isPdfUrl, nextCheckAfterFailure, nextCheckAt, selectDue } from './lib/schedule.mjs';
+import { computeHealth, isCheckableUrl, isMonitoredStatus, isPdfUrl, nextCheckAfterFailure, nextCheckAt, normalizeApplyUrl, selectDue } from './lib/schedule.mjs';
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const DAY = 86400000;
@@ -95,7 +95,8 @@ function decide(opp, fields, now) {
  * Returns { patch, outcome } where patch holds only columns to write.
  */
 export async function processOpportunity(opp, { fetchPage, now = new Date(), extractFields, isExcluded } = {}) {
-  const url = String(opp['Apply:'] || '').trim();
+  // Fetch target only: the stored Apply value (scheme-less host, label + URL) is never rewritten.
+  const url = normalizeApplyUrl(opp['Apply:']) || String(opp['Apply:'] || '').trim();
   const locked = opp.review_locked_at != null;
 
   if (isPdfUrl(url)) {
