@@ -1,0 +1,238 @@
+/**
+ * FRA opportunity monitor job: queue-driven re-verification.
+ *
+ * Picks rows whose next_check_at is due (selectDue), re-reads the Apply page, and rolls the
+ * registry forward: deadline shifts, closures, reopened cycles, health and next_check_at.
+ * No fixed cap: runs until the time budget is spent.
+ *
+ * Usage:
+ *   node scanner/monitor.mjs                          # live: updates Supabase, records scanner_runs
+ *   node scanner/monitor.mjs --dry-run                # decisions are printed; nothing is written
+ *   node scanner/monitor.mjs --ids=1,2,3              # only these rows (ignores next_check_at)
+ *   node scanner/monitor.mjs --budget-minutes=20      # time budget (default 20)
+ *
+ * Needs .env.local (or process.env): NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY;
+ * optional ANTHROPIC_API_KEY (falls back to regex extraction). Playwright is used for page reads.
+ */
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadScannerConfig } from './lib/config.mjs';
+import { createDb, hasRegistryColumns, loadEnv, recordRun } from './lib/db.mjs';
+import { addCycle, isExcludedDomain, looksBlocked, parseDeadlineToDate, regexExtractFields, setExcludeDomains } from './lib/extract.mjs';
+import { computeHealth, isPdfUrl, nextCheckAfterFailure, nextCheckAt, selectDue } from './lib/schedule.mjs';
+import { classifyCandidate, makeAnthropicCaller } from './lib/classify.mjs';
+
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const DAY = 86400000;
+const REGISTRY_ONLY_COLUMNS = ['next_check_at', 'check_fail_count', 'health'];
+const isRealDl = (v) => v && v !== 'TBC' && v !== 'To be confirmed';
+
+export function parseArgs(argv) {
+  const idsArg = argv.find(a => a.startsWith('--ids='));
+  const ids = idsArg ? idsArg.split('=')[1].split(',').map(s => parseInt(s, 10)).filter(Number.isFinite) : null;
+  const bArg = argv.find(a => a.startsWith('--budget-minutes='));
+  const b = bArg ? parseFloat(bArg.split('=')[1]) : NaN;
+  return { dryRun: argv.includes('--dry-run'), ids, budgetMinutes: Number.isFinite(b) && b > 0 ? b : 20 };
+}
+
+function failure(opp, now) {
+  const count = (Number.isFinite(opp.check_fail_count) ? opp.check_fail_count : 0) + 1;
+  const patch = { check_fail_count: count, next_check_at: nextCheckAfterFailure(count, now) };
+  patch.health = computeHealth({ ...opp, ...patch }, now);
+  return { patch, outcome: 'failed' };
+}
+
+// Decide what a freshly read page means for the row. Mirrors the monolith's reverify branches.
+function decide(opp, fields, now) {
+  const todayStr = now.toISOString().slice(0, 10);
+  const freshText = fields['Next Deadline'];
+  const freshDate = parseDeadlineToDate(freshText, now);
+  const freshFuture = !!freshDate && freshDate >= todayStr;
+  const isClosedState = opp.status === 'closed' || opp.status === 'expired';
+  const keep = opp.status === 'approved';   // published rows are not demoted on the noisy not-an-opp signal
+
+  if (fields._isActualOpportunity === false && !keep && opp.review_locked_at == null) {
+    return { kind: 'notopp', outcome: 'flagged', fields: { review_reason: 'page no longer looks like an opportunity' } };
+  }
+  if (fields._isActualOpportunity === false && !keep) return { kind: 'notopp', outcome: 'flagged', fields: {} };
+  if (isClosedState && freshFuture) {
+    return {
+      kind: 'reopen', outcome: 'reopened',
+      fields: {
+        'Next Deadline': freshText, deadline_date: freshDate, status: 'pending',
+        cycle_history: addCycle(opp.cycle_history, freshDate, 'reopen', now),
+        review_reason: 'cycle reopened — verify before publishing',
+      },
+    };
+  }
+  if (!isClosedState && isRealDl(freshText) && freshDate && !freshFuture) {
+    return {
+      kind: 'close', outcome: 'closed',
+      fields: { 'Next Deadline': freshText, deadline_date: freshDate, status: 'closed', cycle_history: addCycle(opp.cycle_history, freshDate, 'closed', now) },
+    };
+  }
+  if (!isClosedState && freshFuture && freshDate !== (opp.deadline_date || null)) {
+    return {
+      kind: 'shift', outcome: 'changed',
+      fields: { 'Next Deadline': freshText, deadline_date: freshDate, cycle_history: addCycle(opp.cycle_history, freshDate, 'shift', now) },
+    };
+  }
+  return { kind: 'none', outcome: 'unchanged', fields: {} };
+}
+
+/**
+ * Re-verify one opportunity. Pure given the injected `fetchPage(url) -> { text }` (may throw).
+ * Optional deps: `extractFields(text, url) -> fields` (default: regex), `isExcluded(url)`.
+ * Returns { patch, outcome } where patch holds only columns to write.
+ */
+export async function processOpportunity(opp, { fetchPage, now = new Date(), extractFields, isExcluded } = {}) {
+  const url = String(opp['Apply:'] || '').trim();
+  const locked = opp.review_locked_at != null;
+
+  if (isPdfUrl(url)) {
+    return {
+      outcome: 'flagged',
+      patch: { review_reason: 'PDF source — cannot be checked automatically; verify by hand', health: 'needs_review', next_check_at: new Date(now.getTime() + 30 * DAY).toISOString() },
+    };
+  }
+  if (!locked && isExcluded?.(url)) {
+    return { outcome: 'flagged', patch: { status: 'rejected', review_reason: 'auto-rejected: excluded domain (false-positive source)' } };
+  }
+
+  let pageText;
+  try {
+    pageText = ((await fetchPage(url))?.text || '').replace(/\s+/g, ' ').trim().slice(0, 6000);
+  } catch {
+    return failure(opp, now);
+  }
+  if (looksBlocked(pageText)) return failure(opp, now);
+
+  const hash = createHash('sha1').update(pageText.toLowerCase()).digest('hex');
+  const base = { last_verified_at: now.toISOString(), check_fail_count: 0 };
+  const finish = (fields, outcome, extra = {}) => {
+    const patch = { ...base, ...extra, ...fields };
+    const merged = { ...opp, ...patch };
+    patch.next_check_at = nextCheckAt(merged, now);
+    patch.health = computeHealth(merged, now);
+    return { patch, outcome };
+  };
+
+  // Unchanged page: cheap freshness bump. A connectivity flag is now stale; other flags stay.
+  if (opp.content_hash && hash === opp.content_hash) {
+    const clear = !locked && opp.review_reason && /(unreachable|source error)/i.test(opp.review_reason);
+    return finish(clear ? { review_reason: null } : {}, 'unchanged', { content_hash: hash });
+  }
+
+  // Page changed (or first verification): re-extract the live state.
+  let fields;
+  try {
+    fields = await (extractFields ? extractFields(pageText, url) : regexExtractFields(pageText));
+  } catch {
+    return failure(opp, now);   // no hash stored, so the page is re-extracted next time
+  }
+  const d = decide(opp, fields || {}, now);
+
+  if (locked) {
+    // Human-keep lock: never overwrite fields. A material change only raises a flag.
+    if (d.kind === 'none') return finish({}, 'unchanged', { content_hash: hash });
+    return { outcome: 'flagged', patch: { review_reason: 'page changed on a locked row — review manually (' + d.kind + ')', health: 'needs_review' } };
+  }
+
+  // Assume the re-check heals any prior flag; the flag/reopen branches re-set it.
+  const out = { content_hash: hash, ...(opp.review_reason ? { review_reason: null } : {}), ...d.fields };
+  return finish(out, d.outcome);
+}
+
+// ─── CLI (only this part touches Supabase / Playwright) ───────────────────────────────────
+
+function makePlaywrightFetch(context) {
+  return async function fetchPage(url) {
+    let page;
+    try {
+      page = await context.newPage();
+      await page.goto(url, { waitUntil: 'commit', timeout: 15000 });
+      await page.waitForTimeout(2500);
+      const text = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 6000));
+      return { text };
+    } finally {
+      if (page) await page.close().catch(() => {});
+    }
+  };
+}
+
+function makeExtractor(apiKey) {
+  if (!apiKey) return async (text) => regexExtractFields(text);
+  const callClaude = makeAnthropicCaller(apiKey);
+  return async (text, url) => {
+    const { fields } = await classifyCandidate({ title: '', snippet: '', pageText: text, url }, { callClaude });
+    // Model unavailable or unparseable: fall back to regex rather than recording an empty read.
+    return fields && fields.description ? fields : regexExtractFields(text);
+  };
+}
+
+async function main() {
+  const { dryRun, ids, budgetMinutes } = parseArgs(process.argv.slice(2));
+  const startedAt = new Date().toISOString();
+  const env = loadEnv();
+  if (!env.NEXT_PUBLIC_SUPABASE_URL || !(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SERVICE_KEY)) throw new Error('Missing Supabase env vars');
+  setExcludeDomains(loadScannerConfig(join(process.cwd(), 'scanner_config.json')));
+  const db = createDb(env);
+  const registry = await hasRegistryColumns(db);
+
+  console.log(`\n🔭 FRA Opportunity Monitor — ${startedAt.slice(0, 10)}`);
+  console.log(`   Mode: ${dryRun ? 'DRY RUN (no writes)' : 'LIVE'}; budget ${budgetMinutes} min${ids ? `; ids ${ids.join(',')}` : ''}; registry columns: ${registry ? 'yes' : 'no'}; extractor: ${env.ANTHROPIC_API_KEY ? 'Claude' : 'regex only'}`);
+
+  const select = 'select=id,title,status,"Apply:","Next Deadline",deadline_date,content_hash,last_verified_at,review_reason,review_locked_at,cycle_history'
+    + (registry ? ',next_check_at,check_fail_count,health' : '');
+  const rows = await db.getAll('opportunities', select);
+  const now = new Date();
+  let queue;
+  if (ids) {
+    queue = rows.filter(r => ids.includes(r.id));
+  } else {
+    // A locked row already flagged for review would be re-selected every run; wait for a human.
+    const candidates = rows.filter(r => !(r.review_locked_at != null && r.health === 'needs_review' && r.review_reason));
+    queue = selectDue(candidates, now, Infinity);
+  }
+  console.log(`   ${queue.length} row(s) to check of ${rows.length}.`);
+  if (!queue.length) return;
+
+  let chromium;
+  try { ({ chromium } = await import('playwright')); } catch { throw new Error('Playwright is not installed; cannot read pages'); }
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ userAgent: BROWSER_UA, viewport: { width: 1920, height: 1080 } });
+  const deps = { fetchPage: makePlaywrightFetch(context), extractFields: makeExtractor(env.ANTHROPIC_API_KEY), isExcluded: isExcludedDomain };
+
+  const counts = { processed: 0, unchanged: 0, changed: 0, reopened: 0, closed: 0, failed: 0, flagged: 0, write_errors: 0 };
+  const deadline = Date.now() + budgetMinutes * 60000;
+  let done = 0;
+  try {
+    for (const opp of queue) {
+      if (Date.now() >= deadline) { console.log('   ⏱ Time budget spent; remaining rows stay queued.'); break; }
+      done++;
+      const { patch, outcome } = await processOpportunity(opp, { ...deps, now: new Date() });
+      counts.processed++; counts[outcome]++;
+      const shown = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'cycle_history' && k !== 'content_hash'));
+      console.log(`  [${opp.id}] ${String(opp.title).slice(0, 45)} → ${outcome} ${JSON.stringify(shown)}`);
+      if (dryRun) continue;
+      const toWrite = { ...patch };
+      if (!registry) for (const c of REGISTRY_ONLY_COLUMNS) delete toWrite[c];
+      try { await db.update('opportunities', opp.id, toWrite); }
+      catch (err) { counts.write_errors++; console.log(`    ✗ write failed: ${err.message.slice(0, 120)}`); }
+    }
+  } finally {
+    await browser.close().catch(() => {});
+  }
+  counts.remaining = queue.length - done;
+  console.log(`\n   Done: ${JSON.stringify(counts)}`);
+
+  if (!dryRun && registry) {
+    try { await recordRun(db, { job: 'monitor', startedAt, finishedAt: new Date().toISOString(), ok: counts.write_errors === 0, counts, skippedSources: [] }); }
+    catch (err) { console.log(`   ⚠ could not record scanner_runs: ${err.message.slice(0, 120)}`); }
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch(err => { console.error('Fatal error:', err); process.exit(1); });
+}

@@ -344,3 +344,19 @@ export function parseDeadlineToDate(text, now = new Date()) {
   const chosen = future.length ? future[0] : dates.sort((a, b) => b - a)[0];
   return new Date(chosen).toISOString().slice(0, 10);
 }
+
+// ─── Re-verification helpers (ported from scan_opportunities.mjs for the monitor job) ───────
+
+// Append a cycle's deadline to cycle_history (dedup by date). `now` is injected for tests.
+export function addCycle(history, deadlineDate, source, now = new Date()) {
+  const list = Array.isArray(history) ? history : [];
+  if (!deadlineDate) return list;
+  if (list.some(c => c && c.deadline === deadlineDate)) return list;
+  return [...list, { deadline: deadlineDate, recorded_at: now.toISOString(), source }];
+}
+
+// True when fetched page text is empty/too short or is a bot-challenge page.
+export function looksBlocked(pageText) {
+  return !pageText || pageText.length < 120 ||
+    /verif(y|ying) you are|cloudflare|just a moment|enable javascript|are you a robot/i.test(pageText.slice(0, 300));
+}
