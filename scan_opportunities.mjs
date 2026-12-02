@@ -506,8 +506,16 @@ Rules:
 
 // ─── Claude: extract leads from a Gmail email body ───────────────────────────
 
+let warnedEmailExtractor = false;
+const warnEmailExtractorOnce = (why) => {
+  if (warnedEmailExtractor) return;
+  warnedEmailExtractor = true;
+  console.log(`    ⚠ Gmail email extraction skipped (${why}); no leads are written from email until an extractor is available`);
+};
+
 async function claudeExtractFromEmail(subject, from, body) {
-  if (!anthropicApiKey || !body || body.length < 80) return [];
+  if (!anthropicApiKey) { warnEmailExtractorOnce('ANTHROPIC_API_KEY not set'); return []; }
+  if (!body || body.length < 80) return [];
   const prompt = `Extract all film industry opportunities and news items from this email newsletter.
 
 From: ${from}
@@ -551,7 +559,7 @@ Rules:
       }),
       signal: AbortSignal.timeout(30000),
     });
-    if (!res.ok) return [];
+    if (!res.ok) { warnEmailExtractorOnce(`Anthropic API HTTP ${res.status}, e.g. no credit or bad key`); return []; }
     const data = await res.json();
     const raw = data.content?.[0]?.text?.trim() || '';
     const jsonMatch = raw.match(/\[[\s\S]*\]/);

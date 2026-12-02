@@ -1,9 +1,9 @@
 /**
  * FRA opportunity discovery job.
  *
- * Collects opportunity candidates (Gmail newsletters, web search via the Anthropic web_search tool,
- * key organisation pages),
- * runs dedup -> relevance gate -> page fetch -> focus classifier, and inserts survivors as
+ * Collects opportunity candidates (web search via the Brave Search API, key organisation pages; Gmail
+ * newsletters when un-parked), runs dedup -> relevance gate -> page fetch -> RULES-ONLY focus classifier
+ * (scanner/lib/classify.mjs; no LLM anywhere in this job), and inserts survivors as
  * `pending` (or `unverified` / `needs_enrichment` per the anti-invention rail) with `focus`
  * and `next_check_at = now` when the registry migration has been applied.
  *
@@ -12,10 +12,12 @@
  *   node scanner/discover.mjs --dry-run       # no Supabase writes, no email, no logo downloads
  *   node scanner/discover.mjs --limit=10      # process at most 10 candidates after collection
  *
- * Needs .env.local (or process.env): NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
- * ANTHROPIC_API_KEY; optional GMAIL_*, RESEND_API_KEY.
+ * Needs .env.local (or process.env): NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY;
+ * BRAVE_SEARCH_API_KEY for web search (missing -> reported as a skipped source); optional RESEND_API_KEY.
  *
- * Gmail can be parked with `sources.gmail.enabled: false` in scanner_config.json (default true).
+ * Gmail is parked with `sources.gmail.enabled: false` in scanner_config.json. Its Claude-based email
+ * extractor is kept but unused while parked: re-enabling Gmail needs an extractor that does not use
+ * Anthropic (and then optional GMAIL_* secrets).
  * Web search results are only leads: every page is still fetched and classified downstream.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -25,10 +27,9 @@ import { createDb, hasRegistryColumns, loadEnv, recordRun } from './lib/db.mjs';
 import { isDuplicate, isJunkTitle, hasOpportunitySignal, normalizeUrl } from './lib/dedup.mjs';
 import {
   extractDomain, setExcludeDomains, isExcludedDomain, isNonCanonicalSource, isNewsArticleUrl,
-  detectCountry, detectGeoScope, isAfricaRelevant, regexExtractFields, parseDeadlineToDate,
+  detectCountry, detectGeoScope, regexExtractFields, parseDeadlineToDate,
 } from './lib/extract.mjs';
-import { classifyCandidate, makeAnthropicCaller } from './lib/classify.mjs';
-import { deriveFocus } from './lib/focus.mjs';
+import { classifyCandidate } from './lib/classify.mjs';
 
 const nativeFetch = globalThis.fetch;
 const UA = 'Mozilla/5.0 FRA-Scanner/1.0';
@@ -215,6 +216,10 @@ export async function collectGmail(env, config, apiKey, scan = scanGmail) {
 async function scanGmail(env, config, apiKey) {
   const items = [];
   const skipped = [];
+  if (!apiKey) {
+    skipped.push('gmail: no extractor available (the email extractor uses Anthropic, which this scanner no longer configures); replace it before re-enabling Gmail');
+    return { items, skipped };
+  }
   const refresh = env.GMAIL_REFRESH_TOKEN;
   const secret = env.GMAIL_CLIENT_SECRET || '';
   const clientId = env.GMAIL_CLIENT_ID || '812435843656-v79h346736tin3v5qrun7espa1ooe5r3.apps.googleusercontent.com';
@@ -286,28 +291,31 @@ async function scanGmail(env, config, apiKey) {
   return { items, skipped };
 }
 
-// ─── Source: web search ──────────────────────────────────────────────────────
+// ─── Source: web search (Brave Search API) ───────────────────────────────────
+// Docs: https://api-dashboard.search.brave.com/documentation/services/web-search
+// GET /res/v1/web/search?q=&count=  header X-Subscription-Token; response web.results[].{title,url,description}.
+// Limits (rate-limiting guide): 429 RATE_LIMITED = per-second limit, 429 QUOTA_LIMITED = monthly quota,
+// 402 = credit/usage limit. Free credit is ~1,000 requests/month ($5 at $5 per 1,000), see scanner_config.json.
 
-export const WEB_SEARCH_MODEL = 'claude-haiku-5-5';
-export const WEB_SEARCH_TOOL = 'web_search_20250305'; // basic variant: no code-execution dependency, supported on Haiku 5.5
-export const DEFAULT_MAX_USES = 2;          // searches Claude may run per query
-export const DEFAULT_QUERIES_PER_RUN = 12;  // queries per run; the rest rotate in on later runs
+export const BRAVE_ENDPOINT = 'https://api.search.brave.com/res/v1/web/search';
+export const DEFAULT_QUERIES_PER_RUN = 12;    // x 2 runs/day x 30 days = 720 requests/month, under ~1,000 free
+export const DEFAULT_MIN_INTERVAL_MS = 1100;  // stays under a 1 request/second limit
+export const DEFAULT_RESULTS_PER_QUERY = 10;
+export const SNIPPET_MAX = 300;
 
-export function buildWebSearchRequest(query, { model = WEB_SEARCH_MODEL, maxUses = DEFAULT_MAX_USES } = {}) {
-  return {
-    model,
-    max_tokens: 2000,
-    output_config: { effort: 'low' },
-    tools: [{ type: WEB_SEARCH_TOOL, name: 'web_search', max_uses: maxUses }],
-    messages: [{
-      role: 'user',
-      content: `Search the web for: ${query}\n\nFind CURRENT open calls, grants, funds, labs, fellowships, residencies, festivals with open submissions, and pitching forums for film and media creators (especially African creators, or AI and creative technology in film). Run the search, then list only what the search results actually show. Do not invent or guess any opportunity, name or URL; if nothing relevant is found, say so.`,
-    }],
-  };
+export function buildBraveRequest(query, { count = DEFAULT_RESULTS_PER_QUERY, apiKey } = {}) {
+  const qs = new URLSearchParams({ q: query, count: String(count), text_decorations: 'false' });
+  return { url: `${BRAVE_ENDPOINT}?${qs}`, init: { method: 'GET', headers: { Accept: 'application/json', 'X-Subscription-Token': apiKey } } };
 }
 
-// Words from a URL path ("/apply-film-grant-2027" -> "apply film grant 2027"): web_search results carry no
-// snippet, so the path is the extra evidence the signal/relevance gates get beyond the title.
+// Strip tags (<strong> match markup) and entities, collapse whitespace, cap length.
+export function cleanSnippet(raw) {
+  const text = decodeEntities(String(raw ?? '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  return text.length > SNIPPET_MAX ? `${text.slice(0, SNIPPET_MAX - 1).trimEnd()}…` : text;
+}
+
+// Words from a URL path ("/apply-film-grant-2027" -> "apply film grant 2027"): extra evidence for the
+// signal/relevance gates beyond the title and a short snippet.
 export function urlPathWords(url) {
   try {
     const path = decodeURIComponent(new URL(url).pathname);
@@ -321,35 +329,31 @@ export function gateText(item) {
   return { title: item.title, snippet: [item.snippet, extra].filter(Boolean).join(' ') };
 }
 
-// Turns a Messages API response carrying web_search_tool_result blocks into lead items.
-// Returns { items, error }: error is set only when no result could be read and a search/API error occurred.
-export function parseWebSearchResponse(data) {
-  const blocks = Array.isArray(data?.content) ? data.content : [];
-  const snippets = new Map(); // url -> cited text (source text, never model-written)
-  for (const b of blocks) {
-    if (b?.type !== 'text' || !Array.isArray(b.citations)) continue;
-    for (const c of b.citations) {
-      if (c?.url && c.cited_text && !snippets.has(c.url)) snippets.set(c.url, c.cited_text);
-    }
-  }
+// Brave response -> lead items (http/https only, deduped by normalised URL).
+export function parseBraveResponse(data) {
+  const results = Array.isArray(data?.web?.results) ? data.web.results : [];
   const items = [];
   const seen = new Set();
-  let errorCode = null;
-  for (const b of blocks) {
-    if (b?.type !== 'web_search_tool_result') continue;
-    if (!Array.isArray(b.content)) { errorCode = errorCode || b.content?.error_code || 'unknown_error'; continue; }
-    for (const r of b.content) {
-      if (r?.type !== 'web_search_result' || !r.url || !r.title || !/^https?:\/\//i.test(r.url)) continue;
-      const key = urlKey(r.url);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push({ title: decodeEntities(String(r.title).trim()), url: r.url, snippet: snippets.get(r.url) || '', source: 'Web Search', type: 'opportunity' });
-    }
+  for (const r of results) {
+    if (!r?.url || !r.title || !/^https?:\/\//i.test(r.url)) continue;
+    const key = urlKey(r.url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({ title: cleanSnippet(r.title), url: r.url, snippet: cleanSnippet(r.description), source: 'Web Search', type: 'opportunity' });
   }
-  return items.length === 0 && errorCode ? { items, error: `web_search_tool_result error: ${errorCode}` } : { items };
+  return { items };
 }
 
-// Rotating window of active queries so cost per run stays bounded while every query is covered over a few runs.
+// Maps an error response to a message. fatal = no later query in this run can succeed (bad key, no quota/credit).
+export function braveHttpError(status, bodyText) {
+  if (status === 401 || status === 403) return { fatal: true, error: `Brave Search API key rejected (HTTP ${status}); check BRAVE_SEARCH_API_KEY` };
+  if (status === 402) return { fatal: true, error: `Brave Search credit/usage limit reached (HTTP 402${/USAGE_LIMIT/i.test(bodyText) ? ' USAGE_LIMIT_EXCEEDED' : ''}); add credits or raise the limit` };
+  if (status === 429 && /QUOTA_LIMITED/i.test(bodyText)) return { fatal: true, error: 'Brave Search monthly quota exhausted (HTTP 429 QUOTA_LIMITED); resets next calendar month (UTC)' };
+  if (status === 429) return { fatal: false, error: 'Brave Search rate limited (HTTP 429 RATE_LIMITED); too many requests per second' };
+  return { fatal: false, error: `Brave Search HTTP ${status}` };
+}
+
+// Rotating window of active queries so requests per run stay bounded while every query is covered over a few runs.
 export function selectQueries(queries, { perRun = DEFAULT_QUERIES_PER_RUN, now = new Date() } = {}) {
   if (!Number.isFinite(perRun) || perRun <= 0 || queries.length <= perRun) return queries;
   const slot = Math.floor(now.getTime() / (12 * 3600000)); // two slots per day, matching the schedule
@@ -357,29 +361,56 @@ export function selectQueries(queries, { perRun = DEFAULT_QUERIES_PER_RUN, now =
   return Array.from({ length: perRun }, (_, i) => queries[(offset + i) % queries.length]);
 }
 
-export async function webSearch(query, { apiKey, fetchImpl = nativeFetch, model, maxUses } = {}) {
+// Returns { items, error?, fatal? }; never throws.
+export async function webSearch(query, { apiKey, fetchImpl = nativeFetch, count } = {}) {
   const items = [];
   try {
-    if (!apiKey) return { items, error: 'ANTHROPIC_API_KEY not set' };
-    const res = await fetchImpl('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify(buildWebSearchRequest(query, { model, maxUses })),
-      signal: AbortSignal.timeout(90000),
-    });
+    if (!apiKey) return { items, error: 'BRAVE_SEARCH_API_KEY not set', fatal: true };
+    const { url, init } = buildBraveRequest(query, { count, apiKey });
+    const res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(20000) });
     if (!res.ok) {
-      let detail = '';
-      try { detail = (await res.json())?.error?.message || ''; } catch { /* non-JSON error body */ }
-      return { items, error: `Anthropic API HTTP ${res.status}${detail ? `: ${String(detail).slice(0, 120)}` : ''}` };
+      let body = '';
+      try { body = await res.text(); } catch { /* unreadable error body */ }
+      return { items, ...braveHttpError(res.status, body) };
     }
-    const parsed = parseWebSearchResponse(await res.json());
-    if (parsed.error) { console.log(`  ✗ "${query.slice(0, 40)}": ${parsed.error}`); return parsed; }
-    console.log(`  ✓ "${query.slice(0, 40)}": ${parsed.items.length} results`);
-    return parsed;
+    return parseBraveResponse(await res.json());
   } catch (err) {
-    console.log(`  ✗ "${query.slice(0, 40)}": ${err.message}`);
     return { items, error: err.message };
   }
+}
+
+// Runs the queries in order with `intervalMs` between requests (injectable sleeper). Leads are gated on
+// signal + relevance (counts.filtered_by_signal). Returns { items, skipped }.
+export async function collectWebSearch(queries, { apiKey, isRelevant, counts, fetchImpl, sleep = (ms) => new Promise(r => setTimeout(r, ms)), intervalMs = DEFAULT_MIN_INTERVAL_MS, count } = {}) {
+  if (!apiKey) return { items: [], skipped: ['web_search: BRAVE_SEARCH_API_KEY not set'] };
+  const items = [];
+  const searchErrors = [];
+  let emptyQueries = 0, fatal = null, ran = 0;
+  for (let i = 0; i < queries.length; i++) {
+    if (i > 0) await sleep(intervalMs);
+    const q = queries[i];
+    const r = await webSearch(q, { apiKey, fetchImpl, count });
+    ran++;
+    if (r.error) {
+      console.log(`  ✗ "${q.slice(0, 40)}": ${r.error}`);
+      searchErrors.push(`"${q.slice(0, 40)}": ${r.error}`);
+      if (r.fatal) { fatal = r.error; break; }
+      continue;
+    }
+    console.log(`  ✓ "${q.slice(0, 40)}": ${r.items.length} results`);
+    if (r.items.length === 0) emptyQueries++;
+    for (const item of r.items) {
+      if (isJunkTitle(item.title)) continue;
+      const g = gateText(item);
+      if (!hasOpportunitySignal(g.title, g.snippet) || !isRelevant(`${g.title} ${g.snippet}`)) { if (counts) counts.filtered_by_signal++; continue; }
+      items.push(item);
+    }
+  }
+  const skipped = [];
+  if (fatal) skipped.push(`web_search: stopped after ${ran}/${queries.length} queries: ${fatal}`);
+  else if (searchErrors.length) skipped.push(`web_search: ${searchErrors.length}/${queries.length} queries failed (e.g. ${searchErrors[0]})`);
+  if (emptyQueries > 0) skipped.push(`web_search: ${emptyQueries}/${queries.length} queries returned no results`);
+  return { items, skipped };
 }
 
 // ─── Source: key organisation pages ──────────────────────────────────────────
@@ -583,18 +614,6 @@ export function buildRunCounts(counts, newRejected) {
   return { ...counts, rejectedUrls: mergeRejectedUrls([], newRejected) };
 }
 
-// Classifier health for the run: any API/parse failure is reported; a run in which every attempted
-// classification errored is not ok (likely an API outage or bad key), not a clean empty run.
-export function summarizeClassifier(counts) {
-  const errors = counts.classifier_errors || 0;
-  const attempted = counts.classified || 0;
-  if (errors === 0) return { ok: true, skipped: [] };
-  return {
-    ok: !(attempted > 0 && errors >= attempted),
-    skipped: [`classifier: ${errors} of ${attempted} classifications failed (Claude API error or unparseable output); those candidates will be retried next run`],
-  };
-}
-
 // Writes the scanner_runs row; never in dry-run. Returns true when a row was written.
 export async function finishRun({ dryRun, db, record = recordRun, startedAt, counts, newRejected, skippedSources, ok = true }) {
   if (dryRun) return false;
@@ -618,27 +637,23 @@ export async function loadRejectedMemory(db) {
 
 // Only deterministic rejections carry a rejectUrl (remembered across runs); dead URLs and unreadable
 // pages are transient and are retried next run.
-// Pre-insert screening up to and including the classifier. Returns
-// { ok:true, pageText, cls } or { ok:false, reason, kind:'reject'|'dead'|'known'|'error', rejectUrl, classified? }.
-// kind 'error' (classifier API/parse failure) is transient: no rejectUrl, retried next run.
-// Known-rejected URLs are skipped before any page fetch or Claude call.
+// Pre-insert screening up to and including the rules classifier. Returns
+// { ok:true, pageText, cls } or { ok:false, reason, code, kind:'reject'|'dead'|'known', rejectUrl, classified? }.
+// `code` is a stable rejection reason counted per run (counts.rejection_reasons).
+// Known-rejected URLs are skipped before any page fetch.
 export async function screenCandidate(item, deps) {
-  const { rejectedSet = new Set(), validateUrl: validate = validateUrl, fetchPageText: fetchText = fetchPageText, callClaude } = deps;
-  if (!item.url) return { ok: false, kind: 'reject', reason: 'no URL', rejectUrl: null };
+  const { rejectedSet = new Set(), validateUrl: validate = validateUrl, fetchPageText: fetchText = fetchPageText, config, now } = deps;
+  if (!item.url) return { ok: false, kind: 'reject', code: 'no_url', reason: 'no URL', rejectUrl: null };
   const key = urlKey(item.url);
-  if (rejectedSet.has(key)) return { ok: false, kind: 'known', reason: 'previously rejected URL', rejectUrl: null };
+  if (rejectedSet.has(key)) return { ok: false, kind: 'known', code: 'previously_rejected', reason: 'previously rejected URL', rejectUrl: null };
   if (!(await validate(item.url))) return { ok: false, kind: 'dead', reason: 'dead URL', rejectUrl: null };
-  if (isPlatformDomain(extractDomain(item.url))) return { ok: false, kind: 'reject', reason: 'platform domain — not an application page', rejectUrl: key };
-  if (isExcludedDomain(item.url)) return { ok: false, kind: 'reject', reason: 'excluded domain — false-positive source', rejectUrl: key };
-  if (item.source === 'Web Search' && isNewsArticleUrl(item.url)) return { ok: false, kind: 'reject', reason: 'news article URL from web search', rejectUrl: key };
+  if (isPlatformDomain(extractDomain(item.url))) return { ok: false, kind: 'reject', code: 'platform_domain', reason: 'platform domain — not an application page', rejectUrl: key };
+  if (isExcludedDomain(item.url)) return { ok: false, kind: 'reject', code: 'excluded_domain', reason: 'excluded domain — false-positive source', rejectUrl: key };
+  if (item.source === 'Web Search' && isNewsArticleUrl(item.url)) return { ok: false, kind: 'reject', code: 'news_article_url', reason: 'news article URL from web search', rejectUrl: key };
   const pageText = await fetchText(item.url);
-  if (!pageText) return { ok: false, kind: 'reject', reason: 'page unreadable / bot-blocked — cannot classify', rejectUrl: null };
-  const cls = await classifyCandidate({ title: item.title, snippet: item.snippet, pageText, url: item.url }, { callClaude });
-  if (cls.error) return { ok: false, kind: 'error', reason: 'classifier error (Claude API or unparseable output) — will retry', rejectUrl: null, classified: true };
-  if (!cls.isOpportunity) {
-    const why = cls.fields._isActualOpportunity === false ? 'not an opportunity — blog/list/directory' : 'rejected by classifier (no film/media focus, or unparseable)';
-    return { ok: false, kind: 'reject', reason: why, rejectUrl: key, classified: true };
-  }
+  if (!pageText) return { ok: false, kind: 'reject', code: 'page_unreadable', reason: 'page unreadable / bot-blocked — cannot classify', rejectUrl: null };
+  const cls = classifyCandidate({ title: item.title, snippet: item.snippet, pageText, url: item.url, source: item.source }, { config, now });
+  if (!cls.isOpportunity) return { ok: false, kind: 'reject', code: cls.reason, reason: `rules classifier: ${cls.reason}`, rejectUrl: key, classified: true };
   return { ok: true, pageText, cls, classified: true };
 }
 
@@ -653,16 +668,14 @@ async function main() {
   const isRelevant = makeRelevanceFilter(config);
 
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SERVICE_KEY)) throw new Error('Missing Supabase env vars');
-  if (!env.ANTHROPIC_API_KEY) throw new Error('Missing ANTHROPIC_API_KEY (needed for the focus classifier)');
   const db = createDb(env);
-  const callClaude = makeAnthropicCaller(env.ANTHROPIC_API_KEY);
   const registry = await hasRegistryColumns(db);
 
   console.log(`\n🎬 FRA Opportunity Discovery — ${startedAt.slice(0, 10)}`);
   console.log(`   Mode: ${dryRun ? 'DRY RUN (no writes, no email, no logo downloads)' : 'LIVE'}${limit ? `, limit ${limit}` : ''}; registry columns: ${registry ? 'yes' : 'no (focus/next_check_at not written)'}`);
 
   const skippedSources = [];
-  const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0, classified: 0, classifier_errors: 0, filtered_by_signal: 0 };
+  const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0, classified: 0, filtered_by_signal: 0, rejection_reasons: {} };
 
   console.log('\n📦 Loading existing data...');
   const opps = await db.getAll('opportunities', 'select=title,"Apply:"');
@@ -679,6 +692,7 @@ async function main() {
   const collected = [];
 
   console.log('\n📧 Scanning Gmail...');
+  // Parked by config; the Claude-based extractor is only reachable if Gmail is re-enabled (see header).
   const gm = await collectGmail(env, config, env.ANTHROPIC_API_KEY);
   skippedSources.push(...gm.skipped);
   if (gm.parked.length) counts.parked_sources = gm.parked;
@@ -688,29 +702,14 @@ async function main() {
   const wsConfig = config.sources.web_search;
   const allActive = wsConfig.queries.filter(q => q.status === 'active').map(q => q.q);
   const activeQueries = selectQueries(allActive, { perRun: wsConfig.max_queries_per_run ?? DEFAULT_QUERIES_PER_RUN });
-  console.log(`   ${activeQueries.length} of ${allActive.length} active queries this run (max ${wsConfig.max_uses_per_query ?? DEFAULT_MAX_USES} searches each)`);
-  let emptyQueries = 0;
-  const searchErrors = [];
-  for (const q of activeQueries) {
-    const { items, error } = await webSearch(q, { apiKey: env.ANTHROPIC_API_KEY, model: wsConfig.model, maxUses: wsConfig.max_uses_per_query });
-    if (error) { searchErrors.push(`"${q.slice(0, 40)}": ${error}`); }
-    else if (items.length === 0) emptyQueries++;
-    for (const item of items) {
-      if (isJunkTitle(item.title)) continue;
-      const g = gateText(item);
-      if (!hasOpportunitySignal(g.title, g.snippet) || !isRelevant(`${g.title} ${g.snippet}`)) { counts.filtered_by_signal++; continue; }
-      collected.push(item);
-    }
-    await new Promise(r => setTimeout(r, 500));
-  }
-
+  console.log(`   ${activeQueries.length} of ${allActive.length} active queries this run (Brave Search, ${wsConfig.min_interval_ms ?? DEFAULT_MIN_INTERVAL_MS}ms apart)`);
+  const ws = await collectWebSearch(activeQueries, {
+    apiKey: env.BRAVE_SEARCH_API_KEY, isRelevant, counts,
+    intervalMs: wsConfig.min_interval_ms ?? DEFAULT_MIN_INTERVAL_MS, count: wsConfig.results_per_query ?? DEFAULT_RESULTS_PER_QUERY,
+  });
+  collected.push(...ws.items);
+  skippedSources.push(...ws.skipped);
   console.log(`   web search: ${counts.filtered_by_signal} lead(s) dropped by signal/relevance gates`);
-  if (searchErrors.length > 0) {
-    skippedSources.push(`web_search: ${searchErrors.length}/${activeQueries.length} queries failed (e.g. ${searchErrors[0]})`);
-  }
-  if (emptyQueries > 0) {
-    skippedSources.push(`web_search: ${emptyQueries}/${activeQueries.length} queries returned no results (web_search tool found nothing, or the Anthropic API returned an empty result list)`);
-  }
 
   console.log('\n🌐 Checking key organisation pages...');
   const kp = await scanKeyPages(config);
@@ -730,13 +729,15 @@ async function main() {
   for (const item of batch) {
     counts.processed++;
     const tag = item.title.slice(0, 55);
-    const screen = await screenCandidate(item, { rejectedSet: memory.urls, callClaude });
+    const screen = await screenCandidate(item, { rejectedSet: memory.urls, config });
     if (screen.classified) counts.classified++;
     if (!screen.ok) {
       console.log(`  ✗ SKIP (${screen.reason}): ${tag}`);
       if (screen.kind === 'dead') counts.dead_url++;
-      else if (screen.kind === 'error') counts.classifier_errors++;
-      else counts.rejected++;
+      else {
+        counts.rejected++;
+        counts.rejection_reasons[screen.code] = (counts.rejection_reasons[screen.code] || 0) + 1;
+      }
       if (screen.rejectUrl) newRejected.push(screen.rejectUrl);
       continue;
     }
@@ -748,12 +749,8 @@ async function main() {
     }, cls.fields);
     const enrichedFields = Object.entries(scraped).filter(([k, v]) => !k.startsWith('_') && v && v !== 'TBC').length;
 
-    // Africa-relevance gate (shipped fix): the classifier's africa flag must be corroborated by the
-    // keyword check; otherwise an Africa claim is dropped, leaving AI-only or rejecting.
-    const combinedText = `${item.title} ${item.snippet || ''} ${scraped.description || ''}`;
-    const africa = cls.africa && isAfricaRelevant(combinedText, item.source);
-    const focus = deriveFocus({ africa, ai: cls.ai });
-    if (focus === null) { console.log(`  ✗ SKIP (not Africa-relevant): ${tag}`); counts.rejected++; newRejected.push(urlKey(item.url)); continue; }
+    // The rules classifier already applied the Africa / AI / film-media gates.
+    const focus = cls.focus;
 
     const decision = decideStatus(item, scraped);
     const logo = (!dryRun) ? await fetchLogoForUrl(item.url) : null;
@@ -777,9 +774,6 @@ async function main() {
     }
   }
 
-  const clsHealth = summarizeClassifier(counts);
-  skippedSources.push(...clsHealth.skipped);
-
   console.log('\n' + '─'.repeat(60));
   console.log(`📊 DISCOVERY SUMMARY — ${JSON.stringify(counts)}`);
   if (skippedSources.length) console.log(`   Skipped sources (${skippedSources.length}):\n   - ${skippedSources.join('\n   - ')}`);
@@ -787,7 +781,7 @@ async function main() {
 
   if (!dryRun) {
     try {
-      await finishRun({ dryRun, db, startedAt, counts, newRejected, skippedSources, ok: clsHealth.ok });
+      await finishRun({ dryRun, db, startedAt, counts, newRejected, skippedSources });
     } catch (err) {
       console.log(`  ✗ Could not record scanner_runs row: ${err.message}`);
     }

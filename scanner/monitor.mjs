@@ -12,7 +12,7 @@
  *   node scanner/monitor.mjs --budget-minutes=20      # time budget (default 20)
  *
  * Needs .env.local (or process.env): NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY;
- * optional ANTHROPIC_API_KEY (falls back to regex extraction). Playwright is used for page reads.
+ * Playwright is used for page reads. Field extraction is rules/regex only (no LLM, no Anthropic key).
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -21,7 +21,6 @@ import { loadScannerConfig } from './lib/config.mjs';
 import { createDb, hasRegistryColumns, loadEnv, recordRun } from './lib/db.mjs';
 import { addCycle, formatDeadlineDate, isExcludedDomain, looksBlocked, parseDeadlineToDate, regexExtractFields, sanitizeDeadlineText, setExcludeDomains } from './lib/extract.mjs';
 import { computeHealth, isCheckableUrl, isMonitoredStatus, isPdfUrl, nextCheckAfterFailure, nextCheckAt, selectDue } from './lib/schedule.mjs';
-import { classifyCandidate, makeAnthropicCaller } from './lib/classify.mjs';
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const DAY = 86400000;
@@ -92,7 +91,7 @@ function decide(opp, fields, now) {
 
 /**
  * Re-verify one opportunity. Pure given the injected `fetchPage(url) -> { text }` (may throw).
- * Optional deps: `extractFields(text, url) -> fields` (default: regex), `isExcluded(url)`.
+ * Optional deps: `extractFields(text, url) -> fields` (default: regexExtractFields, rules only), `isExcluded(url)`.
  * Returns { patch, outcome } where patch holds only columns to write.
  */
 export async function processOpportunity(opp, { fetchPage, now = new Date(), extractFields, isExcluded } = {}) {
@@ -233,16 +232,6 @@ function makePlaywrightFetch(context) {
   };
 }
 
-function makeExtractor(apiKey) {
-  if (!apiKey) return async (text) => regexExtractFields(text);
-  const callClaude = makeAnthropicCaller(apiKey);
-  return async (text, url) => {
-    const { fields } = await classifyCandidate({ title: '', snippet: '', pageText: text, url }, { callClaude });
-    // Model unavailable or unparseable: fall back to regex rather than recording an empty read.
-    return fields && fields.description ? fields : regexExtractFields(text);
-  };
-}
-
 async function main() {
   const { dryRun, ids, budgetMinutes } = parseArgs(process.argv.slice(2));
   const startedAt = new Date().toISOString();
@@ -253,7 +242,7 @@ async function main() {
   const registry = await hasRegistryColumns(db);
 
   console.log(`\n🔭 FRA Opportunity Monitor — ${startedAt.slice(0, 10)}`);
-  console.log(`   Mode: ${dryRun ? 'DRY RUN (no writes)' : 'LIVE'}; budget ${budgetMinutes} min${ids ? `; ids ${ids.join(',')}` : ''}; registry columns: ${registry ? 'yes' : 'no'}; extractor: ${env.ANTHROPIC_API_KEY ? 'Claude' : 'regex only'}`);
+  console.log(`   Mode: ${dryRun ? 'DRY RUN (no writes)' : 'LIVE'}; budget ${budgetMinutes} min${ids ? `; ids ${ids.join(',')}` : ''}; registry columns: ${registry ? 'yes' : 'no'}; extractor: regex only`);
 
   const select = 'select=id,title,status,"Apply:","Next Deadline",deadline_date,content_hash,last_verified_at,review_reason,review_locked_at,cycle_history'
     + (registry ? ',next_check_at,check_fail_count,health' : '');
@@ -289,7 +278,7 @@ async function main() {
   try { ({ chromium } = await import('playwright')); } catch { throw new Error('Playwright is not installed; cannot read pages'); }
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ userAgent: BROWSER_UA, viewport: { width: 1920, height: 1080 } });
-  const deps = { fetchPage: makePlaywrightFetch(context), extractFields: makeExtractor(env.ANTHROPIC_API_KEY), isExcluded: isExcludedDomain };
+  const deps = { fetchPage: makePlaywrightFetch(context), isExcluded: isExcludedDomain };
 
   const counts = { processed: 0, unchanged: 0, changed: 0, reopened: 0, closed: 0, failed: 0, flagged: 0, write_errors: flagCounts.write_errors, flagged_uncheckable: flagCounts.flagged_uncheckable };
   const deadline = Date.now() + budgetMinutes * 60000;

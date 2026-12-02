@@ -22,19 +22,16 @@
     ]
   },
 
-  "llm": {
-    "triage": {
-      "model": "claude-haiku-4-5-20251001",
-      "max_tokens": 150,
-      "input": "title + snippet",
-      "batch": true
-    },
-    "classify": {
-      "model": "claude-sonnet-4-6",
-      "max_tokens": 500,
-      "input": "full_page",
-      "batch": false
-    }
+  "film_media_gate": {
+    "_note": "Rules classifier (scanner/lib/classify.mjs). Africa-only and AI-only entries BOTH need this gate: a strong term in the title/snippet/url, or strong x2 + weak evidence (score >= 3) in the first 2500 chars of the page. Terms match whole words, plural-tolerant.",
+    "strong": [
+      "film", "filmmaker", "filmmaking", "documentary", "screenplay", "screenwriter", "screenwriting",
+      "animation", "cinema", "cinematography", "motion picture", "short film", "feature film", "tv series", "web series"
+    ],
+    "weak": [
+      "festival", "producer", "director", "media", "content creator", "video", "audiovisual", "post-production",
+      "immersive", "vr", "xr", "virtual reality", "storytelling", "screening", "pitch"
+    ]
   },
 
   "relevance_keywords": {
@@ -148,11 +145,11 @@
     },
 
     "web_search": {
-      "_note": "Uses the Anthropic web_search server tool (no extra secret; $10 per 1,000 searches plus Haiku tokens). Results are only leads; pages are still fetched and classified. max_queries_per_run rotates through the active queries; worst case searches/run = max_queries_per_run x max_uses_per_query.",
-      "engine": "anthropic_web_search",
-      "model": "claude-haiku-5-5",
+      "_note": "Brave Search API (GET https://api.search.brave.com/res/v1/web/search, header X-Subscription-Token = secret BRAVE_SEARCH_API_KEY). Results are only leads; pages are still fetched and classified by rules. Quota math: runs 2x/day (~60/month) x max_queries_per_run 12 = ~720 searches/month (744 in a 31-day month), under the ~1,000 requests/month that the $5 monthly free credit buys at $5 per 1,000 (Brave pricing page, checked 2026-12-02). One query = one request (count=10). Do not raise max_queries_per_run without re-checking the current free allowance. min_interval_ms spaces requests (Brave limits per second; the old free plan was 1 req/s).",
+      "engine": "brave_search",
       "max_queries_per_run": 12,
-      "max_uses_per_query": 2,
+      "results_per_query": 10,
+      "min_interval_ms": 1100,
       "queries": [
         { "q": "African film grants 2026 deadline",                        "status": "active" },
         { "q": "film fund Africa submission 2026",                         "status": "active" },
