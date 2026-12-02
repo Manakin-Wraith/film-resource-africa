@@ -41,7 +41,7 @@ export function nextCheckAfterFailure(failCount, now = new Date()) {
   return new Date(toMs(now) + days * DAY).toISOString();
 }
 
-// A URL is checkable when it is http(s) and not a PDF (query string and fragment ignored).
+// A URL is checkable when it is http(s). PDFs are included: the monitor flags them for manual review.
 export function isPdfUrl(url) {
   return String(url || '').trim().split(/[?#]/)[0].toLowerCase().endsWith('.pdf');
 }
@@ -49,7 +49,7 @@ export function isPdfUrl(url) {
 function isCheckableUrl(url) {
   const u = typeof url === 'string' ? url.trim() : '';
   if (!u || !/^https?:\/\//i.test(u)) return false;
-  return !isPdfUrl(u);
+  return true;
 }
 
 // Rows due for re-verification: eligible status, checkable URL, and next_check_at null or <= now.

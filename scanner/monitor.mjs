@@ -19,13 +19,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadScannerConfig } from './lib/config.mjs';
 import { createDb, hasRegistryColumns, loadEnv, recordRun } from './lib/db.mjs';
-import { addCycle, isExcludedDomain, looksBlocked, parseDeadlineToDate, regexExtractFields, setExcludeDomains } from './lib/extract.mjs';
+import { addCycle, formatDeadlineDate, isExcludedDomain, looksBlocked, parseDeadlineToDate, regexExtractFields, sanitizeDeadlineText, setExcludeDomains } from './lib/extract.mjs';
 import { computeHealth, isPdfUrl, nextCheckAfterFailure, nextCheckAt, selectDue } from './lib/schedule.mjs';
 import { classifyCandidate, makeAnthropicCaller } from './lib/classify.mjs';
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const DAY = 86400000;
 const REGISTRY_ONLY_COLUMNS = ['next_check_at', 'check_fail_count', 'health'];
+const TRANSIENT_REASON = /(unreachable|source error)/i;   // the scanner's own connectivity flags
 const isRealDl = (v) => v && v !== 'TBC' && v !== 'To be confirmed';
 
 export function parseArgs(argv) {
@@ -46,16 +47,18 @@ function failure(opp, now) {
 // Decide what a freshly read page means for the row. Mirrors the monolith's reverify branches.
 function decide(opp, fields, now) {
   const todayStr = now.toISOString().slice(0, 10);
-  const freshText = fields['Next Deadline'];
-  const freshDate = parseDeadlineToDate(freshText, now);
+  const rawText = fields['Next Deadline'];
+  const freshDate = parseDeadlineToDate(rawText, now);
+  // Page-derived text goes to published rows: store a value built from the parsed date when we have one.
+  const freshText = (freshDate && formatDeadlineDate(freshDate)) || sanitizeDeadlineText(rawText);
   const freshFuture = !!freshDate && freshDate >= todayStr;
   const isClosedState = opp.status === 'closed' || opp.status === 'expired';
-  const keep = opp.status === 'approved';   // published rows are not demoted on the noisy not-an-opp signal
+  // Published (approved) and human-locked rows are not demoted on the noisy not-an-opp signal.
+  const keep = opp.status === 'approved' || opp.review_locked_at != null;
 
-  if (fields._isActualOpportunity === false && !keep && opp.review_locked_at == null) {
+  if (fields._isActualOpportunity === false && !keep) {
     return { kind: 'notopp', outcome: 'flagged', fields: { review_reason: 'page no longer looks like an opportunity' } };
   }
-  if (fields._isActualOpportunity === false && !keep) return { kind: 'notopp', outcome: 'flagged', fields: {} };
   if (isClosedState && freshFuture) {
     return {
       kind: 'reopen', outcome: 'reopened',
@@ -118,9 +121,26 @@ export async function processOpportunity(opp, { fetchPage, now = new Date(), ext
     return { patch, outcome };
   };
 
+  // A locked row is never overwritten: flag it for a human, keep it on a 30-day recheck.
+  const lockedFlag = (kind) => ({
+    outcome: 'flagged',
+    patch: {
+      review_reason: `page changed on a locked row — review manually (${kind})`,
+      health: 'needs_review',
+      next_check_at: new Date(now.getTime() + 30 * DAY).toISOString(),
+    },
+  });
+
   // Unchanged page: cheap freshness bump. A connectivity flag is now stale; other flags stay.
+  // The stored deadline may still have passed since the last read: close the row (flag if locked).
   if (opp.content_hash && hash === opp.content_hash) {
-    const clear = !locked && opp.review_reason && /(unreachable|source error)/i.test(opp.review_reason);
+    const isClosedState = opp.status === 'closed' || opp.status === 'expired';
+    const passed = !isClosedState && isRealDl(opp['Next Deadline']) && opp.deadline_date && opp.deadline_date < now.toISOString().slice(0, 10);
+    if (passed) {
+      if (locked) return lockedFlag('close');
+      return finish({ status: 'closed', cycle_history: addCycle(opp.cycle_history, opp.deadline_date, 'closed', now), ...(opp.review_reason && TRANSIENT_REASON.test(opp.review_reason) ? { review_reason: null } : {}) }, 'closed', { content_hash: hash });
+    }
+    const clear = !locked && opp.review_reason && TRANSIENT_REASON.test(opp.review_reason);
     return finish(clear ? { review_reason: null } : {}, 'unchanged', { content_hash: hash });
   }
 
@@ -136,12 +156,29 @@ export async function processOpportunity(opp, { fetchPage, now = new Date(), ext
   if (locked) {
     // Human-keep lock: never overwrite fields. A material change only raises a flag.
     if (d.kind === 'none') return finish({}, 'unchanged', { content_hash: hash });
-    return { outcome: 'flagged', patch: { review_reason: 'page changed on a locked row — review manually (' + d.kind + ')', health: 'needs_review' } };
+    return lockedFlag(d.kind);
   }
 
-  // Assume the re-check heals any prior flag; the flag/reopen branches re-set it.
-  const out = { content_hash: hash, ...(opp.review_reason ? { review_reason: null } : {}), ...d.fields };
+  // A successful re-read heals the scanner's own connectivity flags only; other reasons stay.
+  const heal = opp.review_reason && TRANSIENT_REASON.test(opp.review_reason);
+  const out = { content_hash: hash, ...(heal ? { review_reason: null } : {}), ...d.fields };
   return finish(out, d.outcome);
+}
+
+// Run summary for scanner_runs. ok=false when any write failed, when the time budget expired with
+// rows left, or when more than 50% of at least 5 processed pages failed (a likely outage or block).
+export function summarizeRun(counts, { budgetExpired = false } = {}) {
+  const skippedSources = [];
+  let ok = true;
+  if (counts.write_errors > 0) { ok = false; skippedSources.push(`${counts.write_errors} database write(s) failed`); }
+  if (budgetExpired && counts.remaining > 0) { ok = false; skippedSources.push(`time budget expired: ${counts.remaining} row(s) left unchecked`); }
+  if (counts.processed >= 5 && counts.failed / counts.processed > 0.5) {
+    ok = false;
+    skippedSources.push(`${counts.failed} of ${counts.processed} pages failed to load`);
+  } else if (counts.failed > 0) {
+    skippedSources.push(`${counts.failed} of ${counts.processed} pages failed to load`);
+  }
+  return { ok, skippedSources };
 }
 
 // ─── CLI (only this part touches Supabase / Playwright) ───────────────────────────────────
@@ -191,9 +228,7 @@ async function main() {
   if (ids) {
     queue = rows.filter(r => ids.includes(r.id));
   } else {
-    // A locked row already flagged for review would be re-selected every run; wait for a human.
-    const candidates = rows.filter(r => !(r.review_locked_at != null && r.health === 'needs_review' && r.review_reason));
-    queue = selectDue(candidates, now, Infinity);
+    queue = selectDue(rows, now, Infinity);
   }
   console.log(`   ${queue.length} row(s) to check of ${rows.length}.`);
   if (!queue.length) return;
@@ -206,10 +241,10 @@ async function main() {
 
   const counts = { processed: 0, unchanged: 0, changed: 0, reopened: 0, closed: 0, failed: 0, flagged: 0, write_errors: 0 };
   const deadline = Date.now() + budgetMinutes * 60000;
-  let done = 0;
+  let done = 0, budgetExpired = false;
   try {
     for (const opp of queue) {
-      if (Date.now() >= deadline) { console.log('   ⏱ Time budget spent; remaining rows stay queued.'); break; }
+      if (Date.now() >= deadline) { budgetExpired = true; console.log('   ⏱ Time budget spent; remaining rows stay queued.'); break; }
       done++;
       const { patch, outcome } = await processOpportunity(opp, { ...deps, now: new Date() });
       counts.processed++; counts[outcome]++;
@@ -218,7 +253,8 @@ async function main() {
       if (dryRun) continue;
       const toWrite = { ...patch };
       if (!registry) for (const c of REGISTRY_ONLY_COLUMNS) delete toWrite[c];
-      try { await db.update('opportunities', opp.id, toWrite); }
+      // Unlocked rows are written only while still unlocked (a human may lock one mid-run).
+      try { await db.update('opportunities', opp.id, toWrite, opp.review_locked_at == null ? 'review_locked_at=is.null' : ''); }
       catch (err) { counts.write_errors++; console.log(`    ✗ write failed: ${err.message.slice(0, 120)}`); }
     }
   } finally {
@@ -228,7 +264,8 @@ async function main() {
   console.log(`\n   Done: ${JSON.stringify(counts)}`);
 
   if (!dryRun && registry) {
-    try { await recordRun(db, { job: 'monitor', startedAt, finishedAt: new Date().toISOString(), ok: counts.write_errors === 0, counts, skippedSources: [] }); }
+    const { ok, skippedSources } = summarizeRun(counts, { budgetExpired });
+    try { await recordRun(db, { job: 'monitor', startedAt, finishedAt: new Date().toISOString(), ok, counts, skippedSources }); }
     catch (err) { console.log(`   ⚠ could not record scanner_runs: ${err.message.slice(0, 120)}`); }
   }
 }

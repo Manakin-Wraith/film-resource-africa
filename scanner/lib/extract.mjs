@@ -360,3 +360,17 @@ export function looksBlocked(pageText) {
   return !pageText || pageText.length < 120 ||
     /verif(y|ying) you are|cloudflare|just a moment|enable javascript|are you a robot/i.test(pageText.slice(0, 300));
 }
+
+// Normalise page-derived deadline text before it is written to a published row: strip markup and
+// URLs, collapse whitespace, cap at 80 chars.
+export function sanitizeDeadlineText(text) {
+  return String(text ?? '').replace(/<[^>]*>/g, ' ').replace(/https?:\/\/\S+|www\.\S+/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+const _MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+// 'YYYY-MM-DD' -> 'D Month YYYY' (null when not a valid date).
+export function formatDeadlineDate(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+  if (!m || +m[2] < 1 || +m[2] > 12) return null;
+  return `${+m[3]} ${_MONTH_NAMES[+m[2] - 1]} ${m[1]}`;
+}

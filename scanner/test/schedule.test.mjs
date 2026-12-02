@@ -50,7 +50,7 @@ const base = (over = {}) => ({
   ...over,
 });
 
-test('selectDue: skips PDFs, non-http URLs, missing URLs and ineligible statuses', () => {
+test('selectDue: includes PDFs (monitor flags them); skips non-http URLs, missing URLs and ineligible statuses', () => {
   const rows = [
     base({ id: 1, 'Apply:': 'https://example.org/form.pdf' }),
     base({ id: 2, 'Apply:': 'https://example.org/form.PDF?x=1' }),
@@ -61,7 +61,7 @@ test('selectDue: skips PDFs, non-http URLs, missing URLs and ineligible statuses
     base({ id: 7, status: 'archived' }),
     base({ id: 8, 'Apply:': 'http://example.org/ok?file=a.pdf' }),
   ];
-  assert.deepEqual(selectDue(rows, NOW, 100).map(r => r.id), [8]);
+  assert.deepEqual(selectDue(rows, NOW, 100).map(r => r.id), [1, 2, 8]);
 });
 
 test('selectDue: accepts all eligible statuses', () => {
@@ -163,13 +163,14 @@ test('selectDue: unparseable next_check_at is treated as due (not stuck)', () =>
   assert.deepEqual(selectDue(rows, NOW, 10).map(r => r.id), [1]);
 });
 
-test('selectDue: URL with surrounding whitespace is trimmed before .pdf/http checks', () => {
+test('selectDue: URL with surrounding whitespace is trimmed before the http check', () => {
   const rows = [
     { id: 1, status: 'approved', 'Apply:': '  https://a.example/call.PDF ', next_check_at: null },
     { id: 2, status: 'approved', 'Apply:': '  https://a.example/call ', next_check_at: null },
     { id: 3, status: 'approved', 'Apply:': 'https://a.example/call.pdf?x=1#p ', next_check_at: null },
   ];
-  assert.deepEqual(selectDue(rows, NOW, 10).map(r => r.id), [2]);
+  assert.deepEqual(selectDue(rows, NOW, 10).map(r => r.id), [1, 2, 3]);
+  assert.equal(selectDue([{ id: 9, status: 'approved', 'Apply:': '  ftp://x ', next_check_at: null }], NOW, 10).length, 0);
 });
 
 test('computeHealth: unparseable last_verified_at is never ok -> stale (needs a fresh check)', () => {

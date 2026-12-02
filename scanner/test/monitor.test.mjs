@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processOpportunity, parseArgs } from '../monitor.mjs';
+import { processOpportunity, parseArgs, summarizeRun } from '../monitor.mjs';
+import { selectDue } from '../lib/schedule.mjs';
+import { sanitizeDeadlineText } from '../lib/extract.mjs';
 
 const DAY = 86400000;
 const NOW = new Date('2026-12-01T00:00:00Z');
@@ -105,11 +107,12 @@ test('extractor error is a failure and does not store a hash', async () => {
   assert.equal(r.patch.content_hash, undefined);
 });
 
-test('locked row with changed page: patch only review_reason + health', async () => {
+test('locked row with shifted deadline: patch only review_reason + health + 30d recheck', async () => {
   const opp = baseOpp({ review_locked_at: '2026-11-01T00:00:00Z', content_hash: 'old' });
   const r = await processOpportunity(opp, { fetchPage: fetchOk('Deadline: 20 January 2027'), now: NOW });
   assert.equal(r.outcome, 'flagged');
-  assert.deepEqual(Object.keys(r.patch).sort(), ['health', 'review_reason']);
+  assert.deepEqual(Object.keys(r.patch).sort(), ['health', 'next_check_at', 'review_reason']);
+  assert.equal(daysFromNow(r.patch.next_check_at), 30);
   assert.equal(r.patch.health, 'needs_review');
   assert.match(r.patch.review_reason, /locked/i);
 });
@@ -150,4 +153,134 @@ test('excluded domain is auto-rejected', async () => {
 test('parseArgs', () => {
   assert.deepEqual(parseArgs(['--dry-run', '--ids=1,2,x', '--budget-minutes=5']), { dryRun: true, ids: [1, 2], budgetMinutes: 5 });
   assert.deepEqual(parseArgs([]), { dryRun: false, ids: null, budgetMinutes: 20 });
+});
+
+// ── fix round 1 ──────────────────────────────────────────────────────────────
+const LOCK = '2026-11-01T00:00:00Z';
+const noise = { text: 'A long unrelated blog post about cooking. '.repeat(30) };
+const FIELD_KEYS = ['status', 'deadline_date', 'Next Deadline', 'cycle_history'];
+
+test('I2 locked + not-an-opportunity: kept, bumped, no flag', async () => {
+  const r = await processOpportunity(baseOpp({ status: 'pending', review_locked_at: LOCK, content_hash: 'old' }), { fetchPage: async () => noise, now: NOW });
+  assert.equal(r.outcome, 'unchanged');
+  assert.equal(r.patch.review_reason, undefined);
+  assert.equal(r.patch.last_verified_at, NOW.toISOString());
+  assert.ok(r.patch.next_check_at);
+});
+
+test('I2 locked + passed deadline (close): flagged only, no field overwrites', async () => {
+  const r = await processOpportunity(baseOpp({ review_locked_at: LOCK, content_hash: 'old' }), { fetchPage: fetchOk('Deadline: 10 November 2026'), now: NOW });
+  assert.equal(r.outcome, 'flagged');
+  for (const k of FIELD_KEYS) assert.equal(r.patch[k], undefined, k);
+  assert.equal(r.patch.health, 'needs_review');
+});
+
+test('I2 locked + reopen: flagged only, no field overwrites', async () => {
+  const r = await processOpportunity(baseOpp({ status: 'closed', deadline_date: '2026-06-01', review_locked_at: LOCK, content_hash: 'old' }), { fetchPage: fetchOk('Deadline: 15 March 2027'), now: NOW });
+  assert.equal(r.outcome, 'flagged');
+  for (const k of FIELD_KEYS) assert.equal(r.patch[k], undefined, k);
+});
+
+test('I2 an already-flagged locked row is still selectable after its 30d recheck', async () => {
+  const r = await processOpportunity(baseOpp({ review_locked_at: LOCK, content_hash: 'old' }), { fetchPage: fetchOk('Deadline: 20 January 2027'), now: NOW });
+  const row = { ...baseOpp({ review_locked_at: LOCK }), ...r.patch };
+  assert.equal(selectDue([row], NOW, 10).length, 0);
+  assert.equal(selectDue([row], new Date(NOW.getTime() + 31 * DAY), 10).length, 1);
+});
+
+test('I1 PDF row is selected by selectDue and flagged by processOpportunity with a 30d recheck', async () => {
+  const row = baseOpp({ 'Apply:': 'https://x.example/call.pdf', next_check_at: null });
+  assert.equal(selectDue([row], NOW, 10).length, 1);
+  const r = await processOpportunity(row, { fetchPage: fetchOk('x'), now: NOW });
+  assert.equal(r.outcome, 'flagged');
+  assert.equal(r.patch.status, undefined);
+  const after = { ...row, ...r.patch };
+  assert.equal(selectDue([after], NOW, 10).length, 0);
+  assert.equal(selectDue([after], new Date(NOW.getTime() + 31 * DAY), 10).length, 1);
+});
+
+test('I3 unchanged page but stored deadline already passed: closed with cycle', async () => {
+  const opp = baseOpp({ deadline_date: '2026-11-20', 'Next Deadline': '20 November 2026' });
+  const h = (await processOpportunity(opp, { fetchPage: fetchOk('x'), now: NOW })).patch.content_hash;
+  const r = await processOpportunity({ ...opp, content_hash: h }, { fetchPage: fetchOk('x'), now: NOW });
+  assert.equal(r.outcome, 'closed');
+  assert.equal(r.patch.status, 'closed');
+  assert.equal(r.patch.cycle_history.at(-1).source, 'closed');
+});
+
+test('I3 unchanged + passed deadline: already closed stays; TBC deadline stays; locked is flagged only', async () => {
+  const opp = baseOpp({ deadline_date: '2026-11-20', 'Next Deadline': '20 November 2026' });
+  const h = (await processOpportunity(opp, { fetchPage: fetchOk('x'), now: NOW })).patch.content_hash;
+  const closed = await processOpportunity({ ...opp, status: 'closed', content_hash: h }, { fetchPage: fetchOk('x'), now: NOW });
+  assert.equal(closed.patch.status, undefined);
+  const tbc = await processOpportunity({ ...opp, 'Next Deadline': 'TBC', content_hash: h }, { fetchPage: fetchOk('x'), now: NOW });
+  assert.equal(tbc.patch.status, undefined);
+  const locked = await processOpportunity({ ...opp, review_locked_at: LOCK, content_hash: h }, { fetchPage: fetchOk('x'), now: NOW });
+  assert.equal(locked.outcome, 'flagged');
+  for (const k of FIELD_KEYS) assert.equal(locked.patch[k], undefined, k);
+});
+
+test('M1 changed page keeps non-transient review reasons; clears transient ones', async () => {
+  const opp = baseOpp({ status: 'unverified', content_hash: 'old', review_reason: 'unverified source — confirm a real apply page exists' });
+  const r = await processOpportunity(opp, { fetchPage: fetchOk('Deadline: 20 January 2027'), now: NOW });
+  assert.equal(r.patch.review_reason, undefined);
+  assert.equal(r.patch.health, 'needs_review');
+  const t = await processOpportunity({ ...opp, review_reason: 'source error (3 attempts)' }, { fetchPage: fetchOk('Deadline: 20 January 2027'), now: NOW });
+  assert.equal(t.patch.review_reason, null);
+});
+
+test('security: page-derived deadline text is normalised before storing', async () => {
+  const evil = { 'Next Deadline': '<script>alert(1)</script>   20 January 2027 https://evil.example/x?a=b <img src=x onerror=1>' + 'z'.repeat(500), _isActualOpportunity: true };
+  const r = await processOpportunity(baseOpp({ content_hash: 'old' }), { fetchPage: fetchOk('x'), now: NOW, extractFields: async () => evil });
+  assert.equal(r.patch['Next Deadline'], '20 January 2027');
+  assert.equal(r.patch.deadline_date, '2027-01-20');
+});
+
+test('sanitizeDeadlineText strips markup/URLs, collapses whitespace, caps length', () => {
+  assert.equal(sanitizeDeadlineText('  Rolling <b>basis</b>\n see https://x.example/a  '), 'Rolling basis see');
+  assert.equal(sanitizeDeadlineText('a'.repeat(500)).length, 80);
+  assert.equal(sanitizeDeadlineText(null), '');
+});
+
+test('M6 closing-soon row gets weekly +7d recheck from processOpportunity', async () => {
+  const opp = baseOpp({ deadline_date: plusDays(10), content_hash: null });
+  const r = await processOpportunity(opp, { fetchPage: fetchOk('Deadline: 11 December 2026'), now: NOW });
+  assert.equal(r.patch.deadline_date, undefined);
+  assert.equal(daysFromNow(r.patch.next_check_at), 7);
+});
+
+test('M6 shifted deadline cadence follows the new deadline; rolling page with no date leaves row alone', async () => {
+  const far = await processOpportunity(baseOpp({ content_hash: 'old' }), { fetchPage: fetchOk('Deadline: 20 June 2027'), now: NOW });
+  assert.equal(far.outcome, 'changed');
+  assert.equal(daysFromNow(far.patch.next_check_at), 30);
+  const rolling = await processOpportunity(baseOpp({ content_hash: 'old', deadline_date: null, 'Next Deadline': 'Rolling' }), { fetchPage: fetchOk('Rolling applications'), now: NOW });
+  assert.equal(rolling.outcome, 'unchanged');
+  assert.equal(rolling.patch.status, undefined);
+});
+
+test('I4 summarizeRun: clean run is ok', () => {
+  const clean = summarizeRun({ processed: 10, failed: 0, write_errors: 0, remaining: 0 });
+  assert.equal(clean.ok, true);
+  assert.deepEqual(clean.skippedSources, []);
+  const some = summarizeRun({ processed: 10, failed: 1, write_errors: 0, remaining: 0 });
+  assert.equal(some.ok, true);
+  assert.match(some.skippedSources.join(' '), /1 of 10/);
+});
+
+test('I4 summarizeRun: >50% failures with >=5 processed is not ok and is reported', () => {
+  const s = summarizeRun({ processed: 6, failed: 4, write_errors: 0, remaining: 0 });
+  assert.equal(s.ok, false);
+  assert.match(s.skippedSources.join(' '), /4 of 6/);
+});
+
+test('I4 summarizeRun: few rows or exactly 50% failing stays ok; write errors are not ok', () => {
+  assert.equal(summarizeRun({ processed: 4, failed: 4, write_errors: 0, remaining: 0 }).ok, true);
+  assert.equal(summarizeRun({ processed: 10, failed: 5, write_errors: 0, remaining: 0 }).ok, true);
+  assert.equal(summarizeRun({ processed: 10, failed: 0, write_errors: 1, remaining: 0 }).ok, false);
+});
+
+test('I4 summarizeRun: budget expiry with remaining rows is reported (and not ok)', () => {
+  const s = summarizeRun({ processed: 10, failed: 0, write_errors: 0, remaining: 7 }, { budgetExpired: true });
+  assert.equal(s.ok, false);
+  assert.match(s.skippedSources.join(' '), /budget expired.*7/);
 });

@@ -56,6 +56,15 @@ test('insert and update send right method/body; errors throw', async () => {
   await assert.rejects(() => bad.insert('t', {}), /INSERT t failed: 409/);
 });
 
+test('update accepts extra filters (e.g. review_locked_at=is.null) and stays backwards-compatible', async () => {
+  const seen = [];
+  const db = createDb(env, async (u) => { seen.push(u); return resp(200, []); });
+  await db.update('t', 5, { b: 2 });
+  await db.update('t', 5, { b: 2 }, 'review_locked_at=is.null');
+  assert.match(seen[0], /t\?id=eq\.5$/);
+  assert.match(seen[1], /t\?id=eq\.5&review_locked_at=is\.null$/);
+});
+
 test('recordRun inserts a scanner_runs row', async () => {
   let seen;
   const db = createDb(env, async (u, o) => { seen = [u, JSON.parse(o.body)]; return resp(201, [{}]); });

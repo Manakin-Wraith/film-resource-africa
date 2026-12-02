@@ -52,8 +52,9 @@ export function createDb(env, fetchImpl = fetch) {
     return res.json();
   }
 
-  async function update(table, id, patch) {
-    const res = await fetchImpl(`${url}/rest/v1/${table}?id=eq.${id}`, {
+  // `extraFilter` is an optional PostgREST filter, e.g. 'review_locked_at=is.null', to guard races.
+  async function update(table, id, patch, extraFilter = '') {
+    const res = await fetchImpl(`${url}/rest/v1/${table}?id=eq.${id}${extraFilter ? `&${extraFilter}` : ''}`, {
       method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(patch),
     });
     if (!res.ok) throw new Error(`Supabase UPDATE ${table} failed: ${res.status} ${await res.text()}`);
