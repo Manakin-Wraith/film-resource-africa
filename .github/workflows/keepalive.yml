@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   keepalive:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned: ubuntu-latest is 26.04, which Playwright 1.59 does not support
     steps:
       - name: Checkout
         uses: actions/checkout@v4
