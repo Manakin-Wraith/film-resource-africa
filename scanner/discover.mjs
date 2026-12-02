@@ -15,9 +15,9 @@
  * Needs .env.local (or process.env): NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY;
  * BRAVE_SEARCH_API_KEY for web search (missing -> reported as a skipped source); optional RESEND_API_KEY.
  *
- * Gmail is parked with `sources.gmail.enabled: false` in scanner_config.json. Its Claude-based email
- * extractor is kept but unused while parked: re-enabling Gmail needs an extractor that does not use
- * Anthropic (and then optional GMAIL_* secrets).
+ * Gmail is parked with `sources.gmail.enabled: false` in scanner_config.json. The Claude-based email
+ * extractor was deleted: enabling Gmail reports 'gmail: no extractor available' until a non-Anthropic
+ * extractor exists.
  * Web search results are only leads: every page is still fetched and classified downstream.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -29,7 +29,7 @@ import {
   extractDomain, setExcludeDomains, isExcludedDomain, isNonCanonicalSource, isNewsArticleUrl,
   detectCountry, detectGeoScope, regexExtractFields, parseDeadlineToDate,
 } from './lib/extract.mjs';
-import { classifyCandidate } from './lib/classify.mjs';
+import { classifyCandidate, RULES_VERSION } from './lib/classify.mjs';
 
 const nativeFetch = globalThis.fetch;
 const UA = 'Mozilla/5.0 FRA-Scanner/1.0';
@@ -42,6 +42,8 @@ export function parseArgs(argv) {
   const limit = limitArg ? parseInt(limitArg.split('=')[1], 10) : null;
   return { dryRun: argv.includes('--dry-run'), limit: Number.isFinite(limit) && limit > 0 ? limit : null };
 }
+
+const escapeHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 function decodeEntities(str) {
   if (!str) return str;
@@ -131,164 +133,20 @@ async function fetchPageText(url) {
   } catch { return ''; }
 }
 
-// ─── Source: Gmail ───────────────────────────────────────────────────────────
+// ─── Source: Gmail (parked) ──────────────────────────────────────────────────
+// The Claude-based email extractor was removed with the Anthropic dependency. Gmail is parked by config
+// (sources.gmail.enabled=false); if it is switched on without a replacement extractor the run reports it
+// as a skipped source and makes no network call.
 
-function decodeBase64Url(data) {
-  return data ? Buffer.from(data.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf-8') : '';
-}
-
-function extractEmailBody(payload) {
-  if (!payload) return '';
-  if (payload.body?.data) return decodeBase64Url(payload.body.data);
-  if (!payload.parts) return '';
-  let htmlPart = null, textPart = null;
-  for (const part of payload.parts) {
-    if (part.mimeType === 'text/plain' && part.body?.data) textPart = part;
-    if (part.mimeType === 'text/html' && part.body?.data) htmlPart = part;
-    if (part.mimeType?.startsWith('multipart/')) {
-      const nested = extractEmailBody(part);
-      if (nested) return nested;
-    }
-  }
-  if (textPart) return decodeBase64Url(textPart.body.data);
-  if (htmlPart) {
-    return decodeBase64Url(htmlPart.body.data)
-      .replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<script[\s\S]*?<\/script>/gi, '')
-      .replace(/<[^>]+>/g, ' ').replace(/\s{2,}/g, ' ').trim();
-  }
-  return '';
-}
-
-// Throws on API or parse failure so scanGmail records a skipped-source line (never a silent []).
-export async function claudeExtractOpportunitiesFromEmail(apiKey, subject, from, body, fetchImpl = nativeFetch) {
-  if (!apiKey || !body || body.length < 80) return [];
-  const prompt = `Extract all film and media opportunities from this email newsletter.
-
-From: ${from}
-Subject: ${subject}
-
-Email content:
-${body.slice(0, 5500)}
-
-Return ONLY a valid JSON array — no markdown, no explanation. Each object:
-{
-  "title": "specific, descriptive title",
-  "description": "2–3 sentence plain-English description of what this is",
-  "url": "direct apply/read-more URL if present, else null",
-  "deadline": "deadline date string, 'Rolling', or null",
-  "eligibility": "who can apply, else null",
-  "benefits": "what is offered/awarded, else null",
-  "category": "Funds & Grants | Labs & Fellowships | Festivals | Markets & Pitching | Training | Distribution"
-}
-
-Rules:
-- Only include opportunities relevant to African filmmakers or to AI / creative technology in film and media
-- Opportunities: grants, labs, residencies, fellowships, festivals with open calls, pitching forums
-- Skip news items, unsubscribe links, footers, generic promotional copy
-- Return [] if nothing relevant
-- Maximum 6 items per email`;
-  const res = await fetchImpl('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok) throw new Error(`Anthropic API ${res.status}`);
-  const data = await res.json();
-  const m = (data.content?.[0]?.text?.trim() || '').match(/\[[\s\S]*\]/);
-  return m ? JSON.parse(m[0]) : [];
-}
-
-// Gmail is parked (deliberately off) when sources.gmail.enabled === false; absent means enabled.
 export const isGmailEnabled = (config) => config?.sources?.gmail?.enabled !== false;
 
-// Returns { items, skipped, parked }. A parked source makes no Gmail call and is not a failure.
-export async function collectGmail(env, config, apiKey, scan = scanGmail) {
+// Returns { items, skipped, parked }.
+export function collectGmail(config) {
   if (!isGmailEnabled(config)) {
     console.log('  ⏸ Gmail is parked by config (sources.gmail.enabled=false); skipping');
     return { items: [], skipped: [], parked: ['gmail'] };
   }
-  const r = await scan(env, config, apiKey);
-  return { ...r, parked: [] };
-}
-
-// Returns { items, skipped } — failures are reported, not swallowed.
-async function scanGmail(env, config, apiKey) {
-  const items = [];
-  const skipped = [];
-  if (!apiKey) {
-    skipped.push('gmail: no extractor available (the email extractor uses Anthropic, which this scanner no longer configures); replace it before re-enabling Gmail');
-    return { items, skipped };
-  }
-  const refresh = env.GMAIL_REFRESH_TOKEN;
-  const secret = env.GMAIL_CLIENT_SECRET || '';
-  const clientId = env.GMAIL_CLIENT_ID || '812435843656-v79h346736tin3v5qrun7espa1ooe5r3.apps.googleusercontent.com';
-  if (!refresh || !secret) {
-    skipped.push('gmail: GMAIL_REFRESH_TOKEN / GMAIL_CLIENT_SECRET not configured');
-    return { items, skipped };
-  }
-  let token;
-  try {
-    const res = await nativeFetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: clientId, client_secret: secret, refresh_token: refresh, grant_type: 'refresh_token' }),
-      signal: AbortSignal.timeout(15000),
-    });
-    const data = await res.json();
-    if (data.error) {
-      skipped.push(`gmail: token refresh failed (${data.error_description || data.error})`);
-      return { items, skipped };
-    }
-    token = data.access_token;
-  } catch (err) {
-    skipped.push(`gmail: token refresh error (${err.message})`);
-    return { items, skipped };
-  }
-
-  const api = async (endpoint, params) => {
-    const qs = new URLSearchParams(params).toString();
-    const res = await nativeFetch(`https://gmail.googleapis.com/gmail/v1/users/me/${endpoint}?${qs}`, {
-      headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  };
-
-  const senders = [
-    ...config.sources.gmail.senders.filter(s => s.status === 'active'),
-    ...config.sources.gmail.subjects.filter(s => s.status === 'active'),
-  ];
-  for (const sender of senders) {
-    try {
-      const result = await api('messages', { q: `${sender.query} is:unread newer_than:2d`, maxResults: '5' });
-      const messages = result?.messages || [];
-      if (!messages.length) { console.log(`  · ${sender.name}: no new messages`); continue; }
-      console.log(`  ✓ ${sender.name}: ${messages.length} unread`);
-      for (const msg of messages.slice(0, 3)) {
-        const full = await api(`messages/${msg.id}`, { format: 'full' });
-        if (!full?.payload) continue;
-        const hdrs = {};
-        for (const h of full.payload.headers || []) hdrs[h.name] = h.value;
-        const body = extractEmailBody(full.payload);
-        if (!body || body.length <= 80) continue;
-        const leads = await claudeExtractOpportunitiesFromEmail(apiKey, hdrs['Subject'] || 'Untitled', hdrs['From'] || '', body);
-        for (const lead of leads) {
-          if (!lead?.title) continue;
-          items.push({
-            title: lead.title, url: lead.url || null, snippet: lead.description || '', source: sender.name, type: 'opportunity',
-            _emailDeadline: lead.deadline || null, _emailEligibility: lead.eligibility || null,
-            _emailBenefits: lead.benefits || null, _emailCategory: lead.category || null,
-          });
-        }
-        console.log(`    → ${sender.name}: ${leads.length} lead(s) extracted`);
-      }
-    } catch (err) {
-      skipped.push(`gmail:${sender.name}: ${err.message}`);
-      console.log(`  ⚠ ${sender.name}: ${err.message}`);
-    }
-  }
-  return { items, skipped };
+  return { items: [], skipped: ['gmail: no extractor available (the Anthropic-based email extractor was removed); write a non-Anthropic extractor before enabling Gmail'], parked: [] };
 }
 
 // ─── Source: web search (Brave Search API) ───────────────────────────────────
@@ -310,7 +168,8 @@ export function buildBraveRequest(query, { count = DEFAULT_RESULTS_PER_QUERY, ap
 
 // Strip tags (<strong> match markup) and entities, collapse whitespace, cap length.
 export function cleanSnippet(raw) {
-  const text = decodeEntities(String(raw ?? '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  // Decode first, then strip tags, so an escaped &lt;script&gt; cannot survive as a literal tag.
+  const text = decodeEntities(String(raw ?? '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   return text.length > SNIPPET_MAX ? `${text.slice(0, SNIPPET_MAX - 1).trimEnd()}…` : text;
 }
 
@@ -361,7 +220,32 @@ export function selectQueries(queries, { perRun = DEFAULT_QUERIES_PER_RUN, now =
   return Array.from({ length: perRun }, (_, i) => queries[(offset + i) % queries.length]);
 }
 
-// Returns { items, error?, fatal? }; never throws.
+// Brave sends X-RateLimit-Limit / -Policy / -Remaining / -Reset as comma-separated values: per-second first,
+// monthly second (rate-limiting guide). A monthly value of 0 with a 0 limit means "no monthly figure".
+export function parseQuotaHeaders(headers) {
+  const get = (n) => { try { return headers?.get?.(n) ?? null; } catch { return null; } };
+  const second = (v) => { if (v == null) return null; const n = Number(String(v).split(',')[1]); return Number.isFinite(n) ? n : null; };
+  const remaining = second(get('x-ratelimit-remaining'));
+  const limit = second(get('x-ratelimit-limit'));
+  if (remaining == null) return null;
+  if (remaining <= 0 && !(limit > 0)) return null;
+  return { remaining, limit: limit > 0 ? limit : null, resetSeconds: second(get('x-ratelimit-reset')) };
+}
+
+export const QUOTA_LOW_ABSOLUTE = 100;
+export const QUOTA_LOW_FRACTION = 0.1;
+export const isQuotaLow = (q) => !!q && (q.remaining < QUOTA_LOW_ABSOLUTE || (q.limit != null && q.remaining < q.limit * QUOTA_LOW_FRACTION));
+
+// Pure: is the web-search phase a failure for run-health purposes? A dead phase (missing key when queries
+// were expected, fatal key/quota/credit error, or every attempted query errored) is not a clean run;
+// a partial failure stays ok with skippedSources lines.
+export function webSearchOk({ expected, hasKey, attempted, errors, fatal }) {
+  if (!expected) return true;
+  if (!hasKey || fatal) return false;
+  return !(attempted > 0 && errors >= attempted);
+}
+
+// Returns { items, error?, fatal?, quota? }; never throws.
 export async function webSearch(query, { apiKey, fetchImpl = nativeFetch, count } = {}) {
   const items = [];
   try {
@@ -373,7 +257,9 @@ export async function webSearch(query, { apiKey, fetchImpl = nativeFetch, count 
       try { body = await res.text(); } catch { /* unreadable error body */ }
       return { items, ...braveHttpError(res.status, body) };
     }
-    return parseBraveResponse(await res.json());
+    const parsed = parseBraveResponse(await res.json());
+    const quota = parseQuotaHeaders(res.headers);
+    return quota ? { ...parsed, quota } : parsed;
   } catch (err) {
     return { items, error: err.message };
   }
@@ -382,10 +268,10 @@ export async function webSearch(query, { apiKey, fetchImpl = nativeFetch, count 
 // Runs the queries in order with `intervalMs` between requests (injectable sleeper). Leads are gated on
 // signal + relevance (counts.filtered_by_signal). Returns { items, skipped }.
 export async function collectWebSearch(queries, { apiKey, isRelevant, counts, fetchImpl, sleep = (ms) => new Promise(r => setTimeout(r, ms)), intervalMs = DEFAULT_MIN_INTERVAL_MS, count } = {}) {
-  if (!apiKey) return { items: [], skipped: ['web_search: BRAVE_SEARCH_API_KEY not set'] };
+  if (!apiKey) return { items: [], skipped: ['web_search: BRAVE_SEARCH_API_KEY not set'], ok: webSearchOk({ expected: queries.length > 0, hasKey: false }), quota: null };
   const items = [];
   const searchErrors = [];
-  let emptyQueries = 0, fatal = null, ran = 0;
+  let emptyQueries = 0, fatal = null, ran = 0, quota = null;
   for (let i = 0; i < queries.length; i++) {
     if (i > 0) await sleep(intervalMs);
     const q = queries[i];
@@ -397,6 +283,7 @@ export async function collectWebSearch(queries, { apiKey, isRelevant, counts, fe
       if (r.fatal) { fatal = r.error; break; }
       continue;
     }
+    if (r.quota) quota = r.quota;
     console.log(`  ✓ "${q.slice(0, 40)}": ${r.items.length} results`);
     if (r.items.length === 0) emptyQueries++;
     for (const item of r.items) {
@@ -410,7 +297,9 @@ export async function collectWebSearch(queries, { apiKey, isRelevant, counts, fe
   if (fatal) skipped.push(`web_search: stopped after ${ran}/${queries.length} queries: ${fatal}`);
   else if (searchErrors.length) skipped.push(`web_search: ${searchErrors.length}/${queries.length} queries failed (e.g. ${searchErrors[0]})`);
   if (emptyQueries > 0) skipped.push(`web_search: ${emptyQueries}/${queries.length} queries returned no results`);
-  return { items, skipped };
+  if (isQuotaLow(quota)) skipped.push(`web_search: Brave quota low (${quota.remaining} requests remaining${quota.limit ? ` of ${quota.limit}` : ''})`);
+  const ok = webSearchOk({ expected: queries.length > 0, hasKey: true, attempted: ran, errors: searchErrors.length, fatal: !!fatal });
+  return { items, skipped, ok, quota };
 }
 
 // ─── Source: key organisation pages ──────────────────────────────────────────
@@ -623,11 +512,15 @@ export async function finishRun({ dryRun, db, record = recordRun, startedAt, cou
 
 // Reads counts.rejectedUrls from the last 10 discover runs. A missing table is "no memory";
 // any other read error is returned so the caller can record it in skippedSources.
+// Only runs stamped with the CURRENT rules_version are trusted: tuning the rules invalidates old rejections.
 export async function loadRejectedMemory(db) {
   try {
     const rows = await db.get('scanner_runs', 'select=counts&job=eq.discover&order=started_at.desc&limit=10');
     const set = new Set();
-    for (const r of [...(rows || [])].reverse()) for (const u of r?.counts?.rejectedUrls || []) set.add(urlKey(u));
+    for (const r of [...(rows || [])].reverse()) {
+      if (r?.counts?.rules_version !== RULES_VERSION) continue;
+      for (const u of r?.counts?.rejectedUrls || []) set.add(urlKey(u));
+    }
     return { urls: set, error: null };
   } catch (err) {
     if (/ 404 | PGRST205|does not exist|relation .* not found/i.test(err.message)) return { urls: new Set(), error: null };
@@ -675,7 +568,7 @@ async function main() {
   console.log(`   Mode: ${dryRun ? 'DRY RUN (no writes, no email, no logo downloads)' : 'LIVE'}${limit ? `, limit ${limit}` : ''}; registry columns: ${registry ? 'yes' : 'no (focus/next_check_at not written)'}`);
 
   const skippedSources = [];
-  const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0, classified: 0, filtered_by_signal: 0, rejection_reasons: {} };
+  const counts = { collected: 0, candidates: 0, processed: 0, inserted: 0, would_insert: 0, rejected: 0, dead_url: 0, failed: 0, classified: 0, filtered_by_signal: 0, rejection_reasons: {}, rules_version: RULES_VERSION };
 
   console.log('\n📦 Loading existing data...');
   const opps = await db.getAll('opportunities', 'select=title,"Apply:"');
@@ -692,8 +585,7 @@ async function main() {
   const collected = [];
 
   console.log('\n📧 Scanning Gmail...');
-  // Parked by config; the Claude-based extractor is only reachable if Gmail is re-enabled (see header).
-  const gm = await collectGmail(env, config, env.ANTHROPIC_API_KEY);
+  const gm = collectGmail(config);
   skippedSources.push(...gm.skipped);
   if (gm.parked.length) counts.parked_sources = gm.parked;
   collected.push(...gm.items);
@@ -709,6 +601,7 @@ async function main() {
   });
   collected.push(...ws.items);
   skippedSources.push(...ws.skipped);
+  if (ws.quota) counts.web_search_quota_remaining = ws.quota.remaining;
   console.log(`   web search: ${counts.filtered_by_signal} lead(s) dropped by signal/relevance gates`);
 
   console.log('\n🌐 Checking key organisation pages...');
@@ -781,12 +674,12 @@ async function main() {
 
   if (!dryRun) {
     try {
-      await finishRun({ dryRun, db, startedAt, counts, newRejected, skippedSources });
+      await finishRun({ dryRun, db, startedAt, counts, newRejected, skippedSources, ok: ws.ok });
     } catch (err) {
       console.log(`  ✗ Could not record scanner_runs row: ${err.message}`);
     }
     if (counts.inserted > 0 && env.RESEND_API_KEY) {
-      const siteUrl = env.NEXT_PUBLIC_SITE_URL || 'https://film-resource-africa.com';
+      const siteUrl = escapeHtml(env.NEXT_PUBLIC_SITE_URL || 'https://film-resource-africa.com');
       try {
         const r = await nativeFetch('https://api.resend.com/emails', {
           method: 'POST',

@@ -131,3 +131,15 @@ test('parked sources are informational: listed in the email, never degraded or a
   const none = renderHealthEmail(buildHealthSummary({ opportunities: [], runs: [run(), run({ job: 'monitor' })], now: NOW }));
   assert.doesNotMatch(none.html, /Parked sources/);
 });
+
+test('health summary and email show the latest Brave quota remaining', () => {
+  const now = new Date('2026-12-02T12:00:00Z');
+  const runs = [
+    { job: 'discover', started_at: '2026-12-02T06:00:00Z', ok: true, counts: { web_search_quota_remaining: 640 }, skipped_sources: [] },
+    { job: 'discover', started_at: '2026-12-01T18:00:00Z', ok: true, counts: { web_search_quota_remaining: 652 }, skipped_sources: [] },
+  ];
+  const s = buildHealthSummary({ opportunities: [], runs, now });
+  assert.deepEqual(s.webSearchQuota, { remaining: 640, at: '2026-12-02T06:00:00Z' });
+  assert.match(renderHealthEmail(s).html, /Brave Search requests remaining: <b>640<\/b>/);
+  assert.equal(buildHealthSummary({ opportunities: [], runs: [], now }).webSearchQuota, null);
+});

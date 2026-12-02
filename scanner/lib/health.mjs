@@ -54,6 +54,9 @@ export function buildHealthSummary({ opportunities = [], runs = [], now = new Da
   }
   // Parked sources (deliberately off, e.g. Gmail via config) are informational: they never count as degraded.
   const parkedSources = [...new Set(recent.flatMap(r => Array.isArray(r.counts?.parked_sources) ? r.counts.parked_sources.map(String) : []))].sort();
+  // Latest recorded Brave quota (discover runs stamp counts.web_search_quota_remaining when Brave sends the headers).
+  const quotaRun = allRuns.filter(r => r.job === 'discover' && Number.isFinite(r.counts?.web_search_quota_remaining)).sort((a, b) => startedMs(b) - startedMs(a))[0];
+  const webSearchQuota = quotaRun ? { remaining: quotaRun.counts.web_search_quota_remaining, at: quotaRun.started_at } : null;
   const skippedSources = [...skipMap.values()].map(e => ({ source: e.source, runs: e.runs, jobs: [...e.jobs].sort() }));
 
   return {
@@ -62,7 +65,7 @@ export function buildHealthSummary({ opportunities = [], runs = [], now = new Da
     byHealth: tally(opps, 'health'),
     byFocus: tally(opps, 'focus'),
     overdue, newThisWeek, reopened, closedThisWeek,
-    lastRunByJob, latestRunByJob, jobsMissing, failedRuns, skippedSources, parkedSources,
+    lastRunByJob, latestRunByJob, jobsMissing, failedRuns, skippedSources, parkedSources, webSearchQuota,
   };
 }
 
@@ -114,12 +117,17 @@ export function renderHealthEmail(s) {
     ? `<h3 style="margin:18px 0 6px;">Parked sources</h3><p style="color:#555;">${esc(s.parkedSources.join(', '))}: deliberately switched off in scanner_config.json (informational, not a failure).</p>`
     : '';
 
+  const quota = s.webSearchQuota
+    ? `<h3 style="margin:18px 0 6px;">Web search quota</h3><p style="color:#555;">Brave Search requests remaining: <b>${esc(s.webSearchQuota.remaining)}</b> (as of the run at ${esc(s.webSearchQuota.at)}).</p>`
+    : '';
+
   const html = `<div style="font-family:sans-serif;max-width:640px;margin:auto;padding:20px;">
 <h2 style="margin:0;">Opportunity registry health</h2><p style="color:#888;margin:4px 0;">${esc(date)} · ${s.total} entries</p>
 ${banner}
 <h3 style="margin:18px 0 6px;">Last successful run per job</h3><ul>${runs}</ul>
 <h3 style="margin:18px 0 6px;">Skipped sources (last 7 days)</h3>${skipped}
 ${parked}
+${quota}
 ${countsTable('By health', s.byHealth)}${countsTable('By focus', s.byFocus)}
 ${rowList(`Overdue (next check > ${OVERDUE_DAYS} days past)`, s.overdue)}
 ${rowList('New this week', s.newThisWeek)}${rowList('Reopened this week', s.reopened)}${rowList('Closed this week', s.closedThisWeek)}

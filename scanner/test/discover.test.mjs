@@ -1,10 +1,11 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP, claudeExtractOpportunitiesFromEmail, collectGmail, isGmailEnabled, webSearch, buildBraveRequest, parseBraveResponse, collectWebSearch, cleanSnippet, selectQueries, gateText, urlPathWords } from '../discover.mjs';
+import { parseArgs, mergeFields, decideStatus, buildOppRecord, makeRelevanceFilter, collectKnownUrls, mergeRejectedUrls, urlKey, selectFreshCandidates, buildRunCounts, finishRun, loadRejectedMemory, screenCandidate, REJECTED_URL_CAP, collectGmail, isGmailEnabled, parseQuotaHeaders, isQuotaLow, webSearchOk, webSearch, buildBraveRequest, parseBraveResponse, collectWebSearch, cleanSnippet, selectQueries, gateText, urlPathWords } from '../discover.mjs';
 import { isDuplicate, normalizeUrl } from '../lib/dedup.mjs';
 import { hasOpportunitySignal } from '../lib/dedup.mjs';
 import { setExcludeDomains } from '../lib/extract.mjs';
+import { RULES_VERSION } from '../lib/classify.mjs';
 
 setExcludeDomains({ exclude_domains: { list: [] } });
 
@@ -71,7 +72,7 @@ test('(a) candidate matching an existing Apply: URL under a different title is d
 });
 
 test('(b) URL in prior runs rejectedUrls is skipped before any page fetch', async () => {
-  const db = { get: async () => [{ counts: { rejectedUrls: ['bad.org/x'] } }, { counts: {} }, { counts: null }] };
+  const db = { get: async () => [{ counts: { rules_version: RULES_VERSION, rejectedUrls: ['bad.org/x'] } }, { counts: {} }, { counts: null }] };
   const { urls, error } = await loadRejectedMemory(db);
   assert.equal(error, null);
   let fetched = 0;
@@ -164,26 +165,25 @@ test('I1 finishRun records ok:false when told', async () => {
   assert.equal(calls[1].ok, true);
 });
 
-test('I1 Gmail extractor surfaces API failure instead of returning []', async () => {
-  const body = 'x'.repeat(200);
-  await assert.rejects(claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: false, status: 529 })), /529/);
-  await assert.rejects(claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: true, json: async () => ({ content: [{ text: '[{broken]' }] }) })));
-  const good = await claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: true, json: async () => ({ content: [{ text: '[{"title":"A"}]' }] }) }));
-  assert.equal(good[0].title, 'A');
-  assert.deepEqual(await claudeExtractOpportunitiesFromEmail('key', 'S', 'f', body, async () => ({ ok: true, json: async () => ({ content: [{ text: '[]' }] }) })), []);
+test('Gmail: parked = silent no-op; enabled without an extractor = skipped source, no network', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error('no network allowed'); };
+  try {
+    assert.deepEqual(collectGmail({ sources: { gmail: { enabled: false } } }), { items: [], skipped: [], parked: ['gmail'] });
+    assert.equal(isGmailEnabled({ sources: { gmail: {} } }), true);
+    const on = collectGmail({ sources: { gmail: { enabled: true } } });
+    assert.deepEqual(on.items, []);
+    assert.equal(on.skipped.length, 1);
+    assert.match(on.skipped[0], /^gmail: no extractor available/);
+    assert.deepEqual(on.parked, []);
+  } finally { globalThis.fetch = origFetch; }
 });
 
-test('Gmail parked by config: no Gmail call, no skipped entry, parked recorded; default is enabled', async () => {
-  const boom = async () => { throw new Error('scanGmail must not be called when parked'); };
-  const parked = await collectGmail({}, { sources: { gmail: { enabled: false } } }, 'k', boom);
-  assert.deepEqual(parked, { items: [], skipped: [], parked: ['gmail'] });
-  assert.equal(isGmailEnabled({ sources: { gmail: {} } }), true);
-  assert.equal(isGmailEnabled({ sources: { gmail: { enabled: true } } }), true);
-  let called = 0;
-  const on = await collectGmail({}, { sources: { gmail: {} } }, 'k', async () => { called++; return { items: [{ title: 'x' }], skipped: ['gmail: nope'] }; });
-  assert.equal(called, 1);
-  assert.deepEqual(on.parked, []);
-  assert.deepEqual(on.skipped, ['gmail: nope']);
+test('scanner/ has no Anthropic API usage left', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const dir = new URL('../', import.meta.url);
+  const files = [...readdirSync(dir).filter(f => f.endsWith('.mjs')).map(f => new URL(f, dir)), ...readdirSync(new URL('lib/', dir)).map(f => new URL(`lib/${f}`, dir))];
+  for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), /api\.anthropic\.com|ANTHROPIC_API_KEY/, f.pathname);
 });
 
 // Fixture shaped like the documented Brave web search response (web.results[].title/url/description).
@@ -252,7 +252,7 @@ test('brave: error mapping distinguishes bad key, quota exhausted, credit, rate 
 test('collectWebSearch: missing key is a skipped source, no request, no crash', async () => {
   const boom = async () => { throw new Error('must not fetch'); };
   const r = await collectWebSearch(['a', 'b'], { apiKey: undefined, fetchImpl: boom, isRelevant: () => true, counts: { filtered_by_signal: 0 } });
-  assert.deepEqual(r, { items: [], skipped: ['web_search: BRAVE_SEARCH_API_KEY not set'] });
+  assert.deepEqual(r, { items: [], skipped: ['web_search: BRAVE_SEARCH_API_KEY not set'], ok: false, quota: null });
 });
 
 test('collectWebSearch: spaces requests by the interval, gates leads and counts filtered_by_signal', async () => {
@@ -316,4 +316,55 @@ test('recall: web-search leads are gated on title + URL path words, not the titl
   assert.equal(urlPathWords('not a url'), '');
   // cited snippet is kept alongside the path words
   assert.match(gateText({ ...lead, snippet: 'Open to African filmmakers' }).snippet, /^Open to African filmmakers apply film grant/);
+});
+
+test('M6 rejection memory only unions runs stamped with the current rules_version', async () => {
+  const db = { get: async () => [
+    { counts: { rules_version: RULES_VERSION, rejectedUrls: ['new.org/a'] } },
+    { counts: { rules_version: RULES_VERSION - 1, rejectedUrls: ['old.org/b'] } },
+    { counts: { rejectedUrls: ['unversioned.org/c'] } },
+  ] };
+  const { urls } = await loadRejectedMemory(db);
+  assert.deepEqual([...urls], ['new.org/a']);
+});
+
+test('M2 cleanSnippet decodes entities before stripping tags', () => {
+  assert.equal(cleanSnippet('a &lt;script&gt;alert(1)&lt;/script&gt; b'), 'a alert(1) b');
+  assert.equal(cleanSnippet('<b>x</b> &amp; y'), 'x & y');
+});
+
+test('I8 quota headers: monthly value (second) is read; low thresholds; missing headers tolerated', async () => {
+  const hdr = (o) => ({ get: (n) => o[n.toLowerCase()] ?? null });
+  assert.deepEqual(parseQuotaHeaders(hdr({ 'x-ratelimit-remaining': '1, 640', 'x-ratelimit-limit': '1, 1000', 'x-ratelimit-reset': '1, 86400' })), { remaining: 640, limit: 1000, resetSeconds: 86400 });
+  assert.equal(parseQuotaHeaders(hdr({ 'x-ratelimit-remaining': '49, 0', 'x-ratelimit-limit': '50, 0' })), null); // no monthly figure
+  assert.equal(parseQuotaHeaders(undefined), null);
+  assert.equal(parseQuotaHeaders({ get: () => { throw new Error('x'); } }), null);
+  assert.equal(isQuotaLow({ remaining: 99, limit: null }), true);
+  assert.equal(isQuotaLow({ remaining: 150, limit: 2000 }), true);   // < 10%
+  assert.equal(isQuotaLow({ remaining: 640, limit: 1000 }), false);
+  assert.equal(isQuotaLow(null), false);
+  const body = { web: { results: [{ title: 'Film Fund Open Call', url: 'https://a.example/c', description: 'Open call for African filmmakers, apply now' }] } };
+  const lowResp = async () => ({ ok: true, status: 200, headers: hdr({ 'x-ratelimit-remaining': '1, 40', 'x-ratelimit-limit': '1, 1000' }), json: async () => body });
+  const r = await collectWebSearch(['q1', 'q2'], { apiKey: 'k', fetchImpl: lowResp, isRelevant: () => true, counts: { filtered_by_signal: 0 }, sleep: async () => {} });
+  assert.equal(r.quota.remaining, 40);
+  assert.ok(r.skipped.some(s => /Brave quota low \(40 requests remaining of 1000\)/.test(s)));
+  assert.equal(r.ok, true);
+});
+
+test('I7 dead web-search phase is not a clean run (pure + via collectWebSearch)', async () => {
+  assert.equal(webSearchOk({ expected: true, hasKey: false }), false);
+  assert.equal(webSearchOk({ expected: false, hasKey: false }), true);
+  assert.equal(webSearchOk({ expected: true, hasKey: true, attempted: 3, errors: 3, fatal: false }), false); // all errored
+  assert.equal(webSearchOk({ expected: true, hasKey: true, attempted: 3, errors: 1, fatal: false }), true);  // partial failure
+  assert.equal(webSearchOk({ expected: true, hasKey: true, attempted: 1, errors: 1, fatal: true }), false);
+  const nokey = await collectWebSearch(['q'], { apiKey: undefined, isRelevant: () => true });
+  assert.equal(nokey.ok, false);
+  const quota = await collectWebSearch(['q1', 'q2'], { apiKey: 'k', fetchImpl: errResp(429, 'QUOTA_LIMITED'), isRelevant: () => true, counts: { filtered_by_signal: 0 }, sleep: async () => {} });
+  assert.equal(quota.ok, false);
+  const allErr = await collectWebSearch(['q1', 'q2'], { apiKey: 'k', fetchImpl: errResp(500), isRelevant: () => true, counts: { filtered_by_signal: 0 }, sleep: async () => {} });
+  assert.equal(allErr.ok, false);
+  const partial = [errResp(500), okJson({ web: { results: [] } })]; let i = 0;
+  const part = await collectWebSearch(['q1', 'q2'], { apiKey: 'k', fetchImpl: (...a) => partial[i++](...a), isRelevant: () => true, counts: { filtered_by_signal: 0 }, sleep: async () => {} });
+  assert.equal(part.ok, true);
+  assert.ok(part.skipped.length > 0);
 });
