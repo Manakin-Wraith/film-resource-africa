@@ -23,15 +23,15 @@
   },
 
   "film_media_gate": {
-    "_note": "Rules classifier (scanner/lib/classify.mjs). Africa-only and AI-only entries BOTH need this gate: a strong term in the title/snippet/url, or strong x2 + weak evidence (score >= 3) in the first 2500 chars of the page. Terms match whole words, plural-tolerant.",
-    "strong": [
-      "film", "filmmaker", "filmmaking", "documentary", "screenplay", "screenwriter", "screenwriting",
-      "animation", "cinema", "cinematography", "motion picture", "short film", "feature film", "tv series", "web series"
-    ],
-    "weak": [
-      "festival", "producer", "director", "media", "content creator", "video", "audiovisual", "post-production",
-      "immersive", "vr", "xr", "virtual reality", "storytelling", "screening", "pitch"
-    ]
+    "_note": "Rules classifier (scanner/lib/classify.mjs). At least one STRONG term (English/French/Portuguese/Arabic; plural-tolerant, accent-insensitive, whole words) is required: in the title/snippet/url, or in the page head with weak support (2 per strong + 1 per weak >= 3). Weak terms never pass alone; social media is ignored.",
+    "strong": ["film", "filmmaker", "filmmaking", "documentary", "screenplay", "screenwriter", "screenwriting", "animation", "cinema", "cinematography", "motion picture", "short film", "feature film", "tv series", "web series", "animated", "animator", "cinematographer", "cinematic", "filmed", "filmic", "cineaste", "documentaire", "realisateur", "realisatrice", "court metrage", "long metrage", "scenario", "cinematographique", "documentario", "curta metragem", "curtas metragens", "curta-metragem", "curtas-metragens", "realizador", "realizadora", "roteiro", "argumento", "فيلم", "أفلام", "وثائقي", "سينما"],
+    "weak": ["festival", "producer", "director", "media", "content creator", "video", "audiovisual", "post-production", "immersive", "vr", "xr", "virtual reality", "storytelling", "screening", "pitch"]
+  },
+
+  "roundup_rejection": {
+    "_note": "Aggregator/newsletter pages are leads for a human, not rows. Applied to web-search and email sources, NOT to org pages. title_patterns are case-insensitive regexes; hosts match the domain and subdomains, entries containing / match host+path.",
+    "title_patterns": ["\\b(?:round-?ups?|digests?|radar|newsletters?|weekly|monthly)\\b", "\\bvol(?:ume|\\.)?\\s*\\d+", "\\bissue\\s*(?:no\\.?\\s*)?\\d+", "^\\s*\\d+\\s+(?:[\\w-]+\\s+){0,3}opportunities\\b", "\\bbest\\b.{0,40}\\bto apply\\b", "\\blist of\\b", "\\bopportunities\\b.{0,15}\\bthis (?:week|month)\\b"],
+    "hosts": ["substack.com", "medium.com", "beehiiv.com", "mailchi.mp", "list-manage.com", "campaign-archive.com", "linkedin.com/pulse"]
   },
 
   "relevance_keywords": {

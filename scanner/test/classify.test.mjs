@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyCandidate, passesFilmMediaGate, resolveRules, DEFAULT_FILM_MEDIA_GATE } from '../lib/classify.mjs';
+import { classifyCandidate, passesFilmMediaGate, resolveRules, DEFAULT_FILM_MEDIA_GATE, africaHits, hasAfricaEvidence, deadlineDates, RULES_VERSION } from '../lib/classify.mjs';
 import { setExcludeDomains } from '../lib/extract.mjs';
 import { loadScannerConfig } from '../lib/config.mjs';
 
@@ -122,7 +122,9 @@ test('film/media gate: table of title/snippet/page evidence', () => {
     [{ title: 'Open call', snippet: 'for filmmakers', pageText: '' }, true],
     [{ title: 'Open call', pageText: 'We back documentary makers and the festival circuit.' }, true], // strong + weak = 3
     [{ title: 'Open call', pageText: 'Our media partners include...' }, false],                         // one weak
-    [{ title: 'Open call', pageText: 'A video platform and a media company, with a producer on board.' }, true], // three weak
+    [{ title: 'Open call', pageText: 'A video platform and a media company, with a producer on board.' }, false], // weak terms never pass alone
+    [{ title: 'Open call', pageText: 'Our film school runs a video and media programme.' }, true],               // strong + weak support
+    [{ title: 'Open call', pageText: 'Follow us on social media. Film updates. ' }, false],                     // social media is nav noise
     [{ title: 'Grant', pageText: 'The film industry in general.' }, false],                              // one strong in body only
     [{ title: 'Open call', snippet: 'Found on British Council Film website', pageText: '' }, false],     // org boilerplate is not evidence
     [{ title: 'Open call', url: 'https://x.org/film-lab', pageText: '' }, true],
@@ -163,4 +165,121 @@ test('non-film calls from film organisations (design contest, volunteers, rules 
   for (const title of ['Appel à visuel FESPACO 2027', 'Règlement de la sélection officielle', 'Call for volunteers 2027', 'Logo design competition']) {
     assert.equal(run(mk({ title })).reason, 'non_film_call', title);
   }
+});
+
+// ─── review wave: multilingual, Africa evidence, film gate, roundup, closed calls ───
+
+const FR_PAGE = (deadline) => `Appel à candidatures : Fonds de soutien aux réalisateurs de documentaires africains. Le fonds soutient le développement de films documentaires.
+Éligibilité : réalisateurs et réalisatrices résidant en Afrique francophone. Les candidatures sont ouvertes. Date limite de soumission : ${deadline}. Veuillez soumettre un synopsis, une note d'intention et un budget. Programme d'accompagnement et subvention de 10 000 euros.`;
+
+test('I2 French closed call is rejected (clôturé snippet, closes, terminée, past French date)', () => {
+  const r = run({ title: 'Appel à films FESPACO 2025', snippet: 'Appel clôturé', url: 'https://fespaco.bf/appel-2025', source: 'FESPACO',
+    pageText: 'Appel à films FESPACO. Les candidatures sont closes. Date limite de soumission : 30 juin 2025. Inscription terminée. Éligibilité : réalisateurs africains de longs métrages et films documentaires. Programme.' });
+  assert.equal(r.isOpportunity, false);
+  assert.equal(r.reason, 'closed_call');
+  // body-only closed wording + past French date (no snippet hint)
+  assert.equal(run({ title: 'Appel à films FESPACO 2025', snippet: '', url: 'https://fespaco.bf/appel-2025', source: 'FESPACO',
+    pageText: 'Appel à films. Date limite de soumission : 30 juin 2025. Éligibilité : réalisateurs africains, films documentaires, programme de candidatures.' }).reason, 'closed_call');
+});
+
+test('I2 Portuguese closed call is rejected; open Portuguese call is accepted', () => {
+  const closed = run({ title: 'Chamada para curtas-metragens africanos', snippet: 'Inscrições encerradas', url: 'https://fundo.example/chamada', pageText: 'Chamada de candidaturas para realizadores africanos de curtas-metragens. Prazo: 30 de junho de 2025. Programa de apoio.' });
+  assert.equal(closed.reason, 'closed_call');
+  const open = run({ title: 'Chamada para curtas-metragens africanos', snippet: '', url: 'https://fundo.example/chamada', pageText: 'Chamada de candidaturas para realizadores africanos de documentários e curtas-metragens em Angola e Moçambique. Prazo: 30 de junho de 2099. Inscrições abertas. Programa de apoio.' });
+  assert.equal(open.isOpportunity, true);
+  assert.equal(open.focus, 'africa');
+});
+
+test('multilingual deadline parsing helper (English unchanged, French, Portuguese)', () => {
+  assert.deepEqual(deadlineDates('Deadline: 30 June 2027'), ['2027-06-30']);
+  assert.deepEqual(deadlineDates('Date limite : 1er septembre 2026'), ['2026-09-01']);
+  assert.deepEqual(deadlineDates('Prazo: 15 de março de 2027'), ['2027-03-15']);
+  assert.deepEqual(deadlineDates('Nothing here 12 March 2019'), []);
+});
+
+test('I1/I5 French documentary fund (open) is accepted; open call for documentaries accepted', () => {
+  const fr = run({ title: 'Appel à candidatures : Fonds de soutien aux réalisateurs de documentaires africains', snippet: '', url: 'https://fonds.example/appel', pageText: FR_PAGE('30 juin 2099') });
+  assert.equal(fr.isOpportunity, true);
+  assert.equal(fr.focus, 'africa');
+  assert.equal(run({ title: 'Appel à candidatures : Fonds de soutien aux réalisateurs de documentaires africains', snippet: '', url: 'https://fonds.example/appel', pageText: FR_PAGE('30 juin 2025') }).reason, 'closed_call');
+  const en = run({ title: 'Open call for documentaries from Kenya', snippet: 'Apply now', url: 'https://x.example/apply', pageText: AFRICAN_FILM_FUND });
+  assert.equal(en.isOpportunity, true);
+});
+
+test('I1/I5 plural and derivation coverage plus FR/PT/AR strong terms', () => {
+  const rules = resolveRules(config);
+  for (const title of ['Documentaries fund', 'Cinematographers lab', 'Animated shorts call', 'Animators residency', 'Filmmakers wanted', 'Filmmaking grant', 'Films in progress',
+    'Court métrage appel', 'Aide au cinéma', 'Scénario et réalisatrices', 'Documentário e cinema', 'Curtas-metragens', 'مهرجان فيلم', 'منحة وثائقي', 'سينما']) {
+    assert.equal(passesFilmMediaGate({ title, pageText: '' }, rules), true, title);
+  }
+  assert.equal(passesFilmMediaGate({ title: 'Grant for farmers', pageText: '' }, rules), false);
+});
+
+test('I3 Africa evidence is word-bounded and scored', () => {
+  // Nordic fund with a single passing Africa mention in the body: rejected
+  const nordic = 'The Nordic Film Fund supports feature film production. Apply for a grant; eligibility: Nordic producers. Deadline: 5 May 2099. We also attend festivals in Africa. Programme details.';
+  assert.equal(run({ title: 'Nordic Film Fund open call', snippet: '', url: 'https://nff.example/apply', pageText: nordic }).reason, 'no_africa_or_ai');
+  // two distinct body mentions are evidence
+  assert.equal(run({ title: 'Nordic Film Fund open call', snippet: '', url: 'https://nff.example/apply', pageText: nordic.replace('festivals in Africa', 'festivals in Africa and Kenya') }).isOpportunity, true);
+  // title evidence counts alone
+  assert.equal(run({ title: 'Sudan film grant', snippet: '', url: 'https://f.example/apply', pageText: AFRICAN_FILM_FUND.replace(/Africa\w*/g, 'the region') }).focus, 'africa');
+  for (const w of ['Mali', 'Chad', 'Niger', 'DRC', 'Ethiopian', 'Addis Ababa', 'Marrakech', 'Zimbabwean', 'Côte d\'Ivoire', 'Sénégal']) assert.ok(africaHits(`films from ${w}`).size > 0, w);
+  assert.equal(africaHits('intercontinental film fund').size, 0);
+  assert.equal(africaHits('The Addison film fund').size, 0);
+  assert.equal(africaHits('Open Cities of Europe film fund').size, 0);
+  assert.equal(africaHits('Global South film fund').size, 0);
+  assert.equal(africaHits('Chad Smith directs').size, 0);
+  assert.equal(hasAfricaEvidence({ title: 'Film fund', pageText: 'We back the Global South.' }), false);
+  assert.equal(hasAfricaEvidence({ title: 'Film fund', source: 'FESPACO', pageText: '' }), true);
+  assert.equal(africaHits('Nigerian filmmakers in Lagos').size, 2);
+});
+
+test('I4 weak media terms alone cannot pass the film gate (investigative media fund probe)', () => {
+  const page = 'Investigative Media Fund for Kenyan newsrooms. Apply for a grant for investigative journalism. Eligibility: Kenyan media houses. Deadline: 30 June 2099. Our director leads the video desk; follow us on social media. Funding up to USD 20,000. Programme.';
+  const r = run({ title: 'Investigative Media Fund open call', snippet: 'Grants for Kenyan newsrooms', url: 'https://newsfund.example/apply', pageText: page });
+  assert.equal(r.isOpportunity, false);
+  assert.equal(r.reason, 'africa_without_film_media');
+});
+
+test('I6 news-article URL shapes only reject web-search leads, org pages are judged on content', () => {
+  const page = AFRICAN_FILM_FUND.replace('Sahel Documentary Fund', 'Docubox');
+  const org = run({ title: 'Docubox open call 2027', snippet: 'Found on Docubox website', url: 'https://docubox.org/news/open-call-2027', pageText: page, source: 'Docubox' });
+  assert.equal(org.isOpportunity, true);
+  assert.equal(run({ title: 'Docubox open call 2027', snippet: '', url: 'https://docubox.org/news/open-call-2027', pageText: page, source: 'Web Search' }).reason, 'news_article_url');
+});
+
+test('roundup pages are rejected for web search / email, not for org pages (exact review case)', () => {
+  const page = AFRICAN_FILM_FUND;
+  const radar = run(mk({ title: 'The Opportunities Radar: Vol. 3', url: 'https://africanliteratureandcomics.substack.com/p/the-opportunities-radar-vol-3', source: 'Web Search', pageText: page }));
+  assert.equal(radar.reason, 'roundup_page');
+  for (const title of ['Weekly digest of film grants', 'Film Newsletter Issue 12', '12 opportunities for African creators', 'Best opportunities for filmmakers to apply for this year', 'List of film funds in Africa']) {
+    assert.equal(run(mk({ title, source: 'Web Search' })).reason, 'roundup_page', title);
+  }
+  // host list: a clean title on a newsletter platform is still a roundup
+  assert.equal(run(mk({ title: 'Sahel Documentary Fund open call', url: 'https://someone.substack.com/p/fund', source: 'Web Search' })).reason, 'roundup_page');
+  assert.equal(run(mk({ title: 'Sahel Documentary Fund open call', url: 'https://www.linkedin.com/pulse/fund-abc', source: 'Cineuropa' })).reason, 'roundup_page');
+  assert.equal(run(mk({ title: 'Sahel Documentary Fund open call', url: 'https://medium.com/@x/fund', source: 'Web Search' })).reason, 'roundup_page');
+  // an org page titled like a newsletter is judged on content
+  assert.equal(run(mk({ title: 'Docubox weekly open call', url: 'https://docubox.org/open-call', source: 'Docubox' })).isOpportunity, true);
+  assert.ok(config.roundup_rejection.hosts.includes('substack.com'));
+});
+
+test('M3 AI word check is bounded: regenerative farming and lower-case ai do not match', () => {
+  const page = 'Regenerative farming film grant for Kenyan filmmakers. Apply by 30 June 2099. Eligibility: Kenyan filmmakers; programme funding; submit a treatment. J\'ai un projet de film. Africa.';
+  const r = run({ title: 'Regenerative farming documentary grant', snippet: '', url: 'https://g.example/apply', pageText: page });
+  assert.equal(r.ai, false);
+  assert.equal(r.focus, 'africa');
+  const aiPage = 'Open call: films made with artificial intelligence. Apply by 30 June 2099. Eligibility: filmmakers worldwide. Programme prize; submit your film.';
+  assert.equal(run({ title: 'Prize for films made with generative film tools', snippet: '', url: 'https://g.example/ai', pageText: aiPage }).focus, 'ai');
+});
+
+test('M5 a page that mentions an old closed call but has a future deadline is open', () => {
+  const page = AFRICAN_FILM_FUND.replace('Deadline: 30 June 2027.', 'Our 2025 call closed in March and the call was oversubscribed. Apply by 30 June 2099.');
+  assert.equal(run(mk({ pageText: page })).isOpportunity, true);
+  // but closed wording in the title/snippet always rejects
+  assert.equal(run(mk({ pageText: page, snippet: 'Applications closed' })).reason, 'closed_call');
+});
+
+test('M6 rules version is exported for rejection-memory stamping', () => {
+  assert.equal(RULES_VERSION, 2);
 });

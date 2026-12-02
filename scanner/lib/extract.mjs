@@ -150,8 +150,7 @@ export function isAfricaRelevant(combinedText, source) {
 // ─── Regex-based opportunity field extraction (no AI required) ───────────────
 //
 // Extracts structured fields from page text using pattern matching.
-// Works as a fallback when no ANTHROPIC_API_KEY is available, and as a
-// supplement to Claude enrichment (fills gaps Claude misses).
+// Rules only (no LLM): the scanner's extractor, and the legacy monolith's fallback/supplement.
 
 export function regexExtractFields(pageText) {
   const text = pageText || '';
