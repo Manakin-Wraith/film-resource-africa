@@ -45,26 +45,147 @@ const SEND_DELAY_MS = 600; // Resend free tier: ~2/sec
 
 // ─── One-off featured content (manually curated per edition) ─────────────────
 
+// Closed 5 October 2026.
+const _WRITERS_SPOTLIGHT = {
+  title: 'Writers Wanted — Paid Training Opportunity',
+  description: 'Do you have a great Christmas story that could become an 11-minute animated short film? South African writers are invited to submit strong, original stories that scream “Christmas in Africa!”',
+  training: 'Over an 8-week paid training programme, develop your story into an animated short screenplay while working with producers and artists and learning about the animated short film development process.',
+  eligibility: 'Writers must be available for the full 8-week programme. Screenwriting or animation experience is a bonus, but not essential — the story is what matters most.',
+  submissions: ['Your CV', 'Your story', 'One other writing sample', 'A motivation letter'],
+  deadline: 'Monday 5 October 2026',
+  interviews: '8 & 9 October 2026',
+  startDate: '12 October 2026',
+  contact: 'Charles',
+  applyEmail: 'bittervrug@gmail.com',
+  closing: 'If your story has heart, humour and a distinctly African Christmas flavour, this opportunity is for you.',
+};
+
 const ITC_OPPORTUNITY = null; // Expired 9 May 2026
 
-const FEATURED_MEMBER = null;
+// NFVF × Netherlands Film Fund — Thuthuka Co-Development Fund (2026 Cycle). Deadline 5 Oct 2026.
+const _NFVF_OPPORTUNITY = {
+  title: 'NFVF × Netherlands Film Fund — Thuthuka Co-Development Fund (2026 Cycle)',
+  organisation: 'National Film and Video Foundation (NFVF) & Netherlands Film Fund',
+  description: 'Joint co-development fund supporting South Africa–Netherlands feature documentary co-productions. Up to 4 projects selected per cycle (2 SA, 2 NL). Includes script coaching and mandatory workshops in Rotterdam, January 2027.',
+  deadline: '5 October 2026',
+  amount: '€40,000 per project',
+  note: 'SA–Netherlands co-production teams only. Both a South African and a Dutch producer + director must be attached before applying.',
+  applyUrl: 'https://www.nfvf.co.za/national-film-and-video-foundation-netherlands-film-fund-thuthuka-co-development-fund-call-5/',
+  slug: 'nfvf-netherlands-thuthuka-co-development-fund-2026',
+};
+
+const WRITERS_SPOTLIGHT = null;
+const NFVF_OPPORTUNITY = null; // Closed 5 October 2026.
+
+// Curated lead section: calls to plan for, in deadline order. Set to null to hide.
+const FEATURED_CALLS = {
+  heading: '2027 deadlines to plan for',
+  headline: 'Four 2027 deadlines to plan for now',
+  subline: 'Documentary and feature funding, a pitching market and a talent programme for African filmmakers and their co-producers.',
+  items: [
+    {
+      slug: 'sheffield-docfest-meetmarket',
+      title: 'Sheffield DocFest MeetMarket 2027',
+      deadline: 'Open · Closes 25 January, 20:00 SAST',
+      summary: 'A pitching and matchmaking market for documentary features and series from around the world, not a grant. Meetings run 10–11 June 2027. £30 entry fee excl. VAT; selected teams pay a further £260 excl. VAT per person. Discounts or waivers apply for DAC-list countries.',
+      imageUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/opportunities/og-sheffield-meetmarket-2027.jpg',
+    },
+    {
+      slug: 'torinofilmlab-co-production-fund',
+      title: 'TorinoFilmLab Co-Production Fund 2027',
+      deadline: 'Open · Closes 8 February, 16:00 SAST',
+      summary: 'Three €50,000 grants for features over 60 minutes in advanced development. An eligible European MEDIA producer applies with a non-MEDIA co-producer.',
+      imageUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/opportunities/og-tfl-coproduction-2027.jpg',
+    },
+    {
+      slug: 'idfa-bertha-fund-ibf',
+      title: 'IDFA Bertha Fund Classic 2027',
+      deadline: 'Entries open late December · Closes 10 February',
+      summary: 'Documentary grants of up to €7,500 for development or €25,000 for production and post-production, for directors from listed countries, including South Africa and Uganda. There is no June 2027 round.',
+      imageUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/opportunities/og-idfa-bertha-classic-2027.jpg',
+    },
+    {
+      slug: 'talents-durban',
+      title: 'Talents Durban 2027',
+      deadline: 'Closes 15 February',
+      summary: 'Mentorship and industry sessions for emerging filmmakers and critics from Africa and the diaspora with at least two completed professional projects. Check the application page before submitting: it has shown conflicting open and closed notices.',
+      imageUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/opportunities/og-talents-durban-2027.png',
+    },
+  ],
+};
+
+// Parked for a future edition — no member spotlight this edition (AFX is the sole spotlight).
+const _BEVERLY_MEMBER = {
+  username: 'beverly-mitchell',
+  name: 'Beverley Mitchell',
+  avatarUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/member-images/d212a38d-553e-4893-92fd-a6a4c6cfdef3/avatar/1781089568866.jpg',
+  disciplines: 'Story Development Specialist · Writer · Producer',
+  location: 'Durban, South Africa',
+  bio: 'A storyteller with 30+ years in film and television across Africa, Europe and the Caribbean — showrunner, writer, script editor, line producer and development executive, with a focus on scripted drama, international co-productions, and stories of identity and memory. She has led Writers&rsquo; Rooms in Kenya, Nigeria, Rwanda, South Africa and Ghana, as well as Guadeloupe and Martinique.',
+  reelUrl: null,
+  website: null,
+};
+
+const FEATURED_MEMBER = null; // No member spotlight this edition — AFX is the sole spotlight.
 
 // Directory listing spotlight (overrides FEATURED_MEMBER when set).
-// Pulled from directory_listings.id = 77
-const FEATURED_LISTING = {
-  id: 77,
-  name: 'Wanzami Entertainment',
-  category: 'Distribution',
-  country: 'Nigeria',
-  city: 'Lagos',
-  website: 'https://wanzamientertainment.com',
-  logoUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/logos/1777054481861-gn28lp.jpeg',
-  description: 'A production and distribution company redefining the cinema space in Nigeria and Africa at large. Founded in 2024, Wanzami pairs theatrical and platform distribution with in-house production across feature film, commercials, documentary and music video.',
-  speciality: 'Production · Distribution · Commercials · Documentary · Music video',
-  notableProjects: 'Ruin · Traffick · Against Creation · Quicksand · Those Focking Nigerians',
-  yearFounded: 2024,
-  companySize: 'indie',
+// Parked for a future edition — no directory spotlight this edition (AFX is the lead).
+const _COLSTAR_LISTING = {
+  id: 76,
+  name: 'Colstar Production Ltd',
+  category: 'Commercial',
+  description: 'Colstar Production Ltd is a leading media and event production company in Nairobi, Kenya, specializing in professional videography, photography, corporate event coverage, and livestreaming services. We help businesses and organizations elevate their brand visibility through creative storytelling, digital marketing strategies, and high-quality content creation. From corporate profiles and proposals to dynamic social media campaigns, Colstar delivers innovative solutions that inspire audiences and drive engagement.',
+  country: 'Kenya',
+  city: 'Nairobi',
+  website: 'https://colstar.co.ke/',
+  logoUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/logos/1776757693712-9dk52a.png',
+  yearFounded: 2019,
+  speciality: 'Documentaries, Promos, Film',
+  notableProjects: null,
 };
+
+// Parked — featured in the 13 July edition.
+const _SLATEONE_LISTING = {
+  id: 2,
+  name: 'SlateOne.Studio',
+  category: 'Script Breakdown + Scheduling',
+  description: 'SlateOne helps film productions turn scripts into production-ready intelligence: schedule-ready breakdowns plus story intelligence (character & emotional arcs, narrative beats, prop & VFX requirements) produced for both traditional shoots and AI-driven productions. We do the heavy parsing so producers can plan, schedule, budget, and automate work faster and with fewer surprises, while giving creatives clearer insight into story structure.',
+  country: 'South Africa',
+  city: 'Cape Town, Western Cape',
+  website: 'https://www.slateone.studio',
+  logoUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/logos/1773737758116-gkoxa9.jpeg',
+  yearFounded: null,
+  speciality: null,
+  notableProjects: null,
+};
+
+// No directory listing spotlight this edition — NFVF opportunity is the lead featured card.
+const FEATURED_LISTING = null;
+
+// News story spotlight (lead card). Set to null to hide.
+const NEWS_SPOTLIGHT = null; // Parked — Directory Spotlight (HereYouGo.co) is the lead this edition.
+
+// AFX video spotlight (top featured card). Set enabled:false to hide.
+// The GIF must be deployed to production at `${siteUrl}/afx-teaser.gif` (public/afx-teaser.gif).
+const AFX_SPOTLIGHT = {
+  enabled: false, // Parked — the Cannes Lions news story is the spotlight this edition.
+  gifUrl: `${siteUrl}/afx-teaser.gif`,
+  gifWidth: 600,
+  gifHeight: 333,
+  eyebrow: 'Spotlight · New',
+  headline: 'Introducing AFX — the African Film Exchange',
+  blurb: 'A marketplace where vetted producers and companies put their pipeline in front of film financiers.',
+  ctaLine: "Now inviting producers to join. Tell us where you're at:",
+  mailto: 'hello@film-resource-africa.com',
+  tiers: [
+    { label: 'Emerging', note: '0 films produced' },
+    { label: 'Rising', note: '1–2 films produced' },
+    { label: 'Established', note: '3+ films produced' },
+  ],
+};
+
+// This edition carries opportunities only: no news, community stories, industry directory or pro tip.
+const OPPORTUNITIES_ONLY = true;
 
 // ─── Supabase REST helpers ───────────────────────────────────────────────────
 
@@ -113,10 +234,14 @@ async function sendEmail(to, subject, html) {
 // ─── Data fetching ───────────────────────────────────────────────────────────
 
 async function fetchClosingSoon() {
+  // Any open/closing_soon opportunity whose deadline falls within the next 14 days
   const today = new Date().toISOString().split('T')[0];
+  const twoWeeksOut = new Date();
+  twoWeeksOut.setDate(twoWeeksOut.getDate() + 14);
+  const maxDate = twoWeeksOut.toISOString().split('T')[0];
   return supabaseGet(
     'opportunities',
-    `status=eq.approved&application_status=eq.closing_soon&deadline_date=gte.${today}&order=deadline_date.asc&limit=5`
+    `status=eq.approved&application_status=in.(open,closing_soon)&deadline_date=gte.${today}&deadline_date=lte.${maxDate}&order=deadline_date.asc&limit=5`
   );
 }
 
@@ -130,7 +255,7 @@ async function fetchNewlyOpen() {
 
 async function fetchJustAdded() {
   const twoWeeksAgo = new Date();
-  twoWeeksAgo.setDate(twoWeeksAgo.getDate() - 14);
+  twoWeeksAgo.setDate(twoWeeksAgo.getDate() - 30);
   const dateStr = twoWeeksAgo.toISOString();
   const today = new Date().toISOString().split('T')[0];
   return supabaseGet(
@@ -141,7 +266,11 @@ async function fetchJustAdded() {
 
 async function fetchRecentNews() {
   // Fetch a larger pool, then prioritise Africa-focused stories
-  const pool = await supabaseGet('news', 'order=published_at.desc&limit=30');
+  let pool = await supabaseGet('news', 'status=eq.published&order=published_at.desc&limit=30');
+  // Exclude the spotlighted story so it doesn't consume one of the news slots
+  if (NEWS_SPOTLIGHT) pool = pool.filter(n => n.slug !== NEWS_SPOTLIGHT.slug);
+  // Exclude articles with no image — broken/null images render poorly in the newsletter
+  pool = pool.filter(n => n.image_url);
   const africaRe = /africa|nigeria|kenya|south.afric|ghana|ethiopi|senegal|morocco|egypt|congo|tanzania|rwanda|sudan|cameroon|uganda|mozambi|zimbabwe|namibia|botswana|burkina|mali[^c]|ivory.coast|côte.d.ivoire|algeri|tunis|zanzibar|nairobi|lagos|johannesburg|joburg|accra|addis|dakar|casablanca|luanda|nollywood|fespaco|showmax|multichoice|canal\+|dstv|nfvf|safta|amaa|durban|fame.week|cape.town|hubert.bals|idfa.bertha|realness|docubox|wunmi.mosaku|michaela.coel|haile.gerima/i;
   const africa = pool.filter(n => africaRe.test(`${n.title} ${n.summary || ''}`));
   const other = pool.filter(n => !africaRe.test(`${n.title} ${n.summary || ''}`));
@@ -185,7 +314,7 @@ async function fetchCallSheetListings() {
 
 async function fetchCommunitySpotlights() {
   const oneWeekAgo = new Date();
-  oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
+  oneWeekAgo.setDate(oneWeekAgo.getDate() - 60); // widened: no new spotlights in last 7 days
   const dateStr = oneWeekAgo.toISOString();
   return supabaseGet(
     'news',
@@ -200,7 +329,7 @@ async function fetchPartners() {
 async function fetchIndustryListings() {
   return supabaseGet(
     'directory_listings',
-    'status=eq.approved&order=created_at.desc&limit=5&select=id,name,category,description,country,city,website'
+    'status=eq.approved&order=created_at.desc&limit=5&select=id,name,category,description,country,city,website,logo_url'
   );
 }
 
@@ -262,8 +391,13 @@ function trackUrl(url, label = '') {
 }
 
 function buildOpportunityRow(opp, tagColor, tagLabel) {
+  const today = new Date().toISOString().split('T')[0];
+  const isDueToday = opp.deadline_date === today;
   const title = escapeHtml(opp.title);
   const deadline = opp.deadline_date ? formatDate(opp.deadline_date) : (opp['Next Deadline'] ? escapeHtml(truncate(opp['Next Deadline'], 60)) : '');
+  const deadlineHtml = isDueToday
+    ? `<span style="color:#eb5757;font-size:12px;font-weight:700;">&#9200; Deadline TODAY</span>`
+    : (deadline ? `<span style="color:#8c8c8c;font-size:12px;">${deadline}</span>` : '');
   const desc = escapeHtml(truncate(opp['What Is It?'], 100));
   const cost = escapeHtml(opp.Cost || '');
   const applyLink = opp['Apply:'] || '';
@@ -275,7 +409,7 @@ function buildOpportunityRow(opp, tagColor, tagLabel) {
   return `
     <tr>
       <td style="padding:12px 16px;border-bottom:1px solid #f0f0f0;">
-        ${tag}${deadline ? `<span style="color:#8c8c8c;font-size:12px;">${deadline}</span>` : ''}
+        ${tag}${deadlineHtml}
         <br/><a href="${escapeHtml(url)}" style="color:#37352f;font-weight:600;font-size:15px;text-decoration:none;line-height:1.5;">${title}</a>
         ${desc ? `<br/><span style="color:#787774;font-size:13px;line-height:1.5;">${desc}</span>` : ''}
         ${cost && cost !== 'Free' ? `<br/><span style="color:#787774;font-size:12px;">${cost}</span>` : ''}
@@ -365,6 +499,107 @@ function buildITCFeaturedCard(itc, siteUrl) {
     </tr>`;
 }
 
+function buildWritersSpotlightCard(spotlight) {
+  if (!spotlight) return '';
+  const applyUrl = `mailto:${spotlight.applyEmail}`;
+  return `
+    <tr>
+      <td style="padding:24px 16px 0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+          style="background:#f0faf4;border:1px solid #a3d9b8;border-radius:10px;overflow:hidden;">
+          <tr><td style="padding:16px 20px 6px;">
+            <span style="display:inline-block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#1a7a46;background:#c8efd8;padding:3px 10px;border-radius:4px;">Main Spotlight &middot; Paid Training</span>
+          </td></tr>
+          <tr><td style="padding:4px 20px 0;">
+            <a href="${escapeHtml(applyUrl)}" style="color:#0f4a2b;font-weight:700;font-size:20px;text-decoration:none;line-height:1.4;">${escapeHtml(spotlight.title)}</a>
+          </td></tr>
+          <tr><td style="padding:8px 20px 0;">
+            <p style="margin:0;font-size:13px;color:#1a3a28;line-height:1.6;">${escapeHtml(spotlight.description)}</p>
+            <p style="margin:8px 0 0;font-size:13px;color:#1a3a28;line-height:1.6;">${escapeHtml(spotlight.training)}</p>
+            <p style="margin:8px 0 0;font-size:13px;color:#1a3a28;line-height:1.6;">${escapeHtml(spotlight.eligibility)}</p>
+          </td></tr>
+          <tr><td style="padding:12px 20px 0;font-size:13px;color:#1a3a28;line-height:1.6;">
+            <strong>To apply, send:</strong>
+            <ul style="margin:4px 0 0;padding-left:20px;">${spotlight.submissions.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
+          </td></tr>
+          <tr><td style="padding:12px 20px 0;">
+            <p style="margin:0;font-size:13px;color:#eb5757;font-weight:700;line-height:1.6;">Deadline: ${escapeHtml(spotlight.deadline)}</p>
+            <p style="margin:4px 0 0;font-size:13px;color:#1a3a28;line-height:1.6;">Interviews: ${escapeHtml(spotlight.interviews)}<br/>Course starts: ${escapeHtml(spotlight.startDate)}</p>
+          </td></tr>
+          <tr><td style="padding:12px 20px 0;">
+            <p style="margin:0;font-size:13px;color:#1a3a28;line-height:1.6;">${escapeHtml(spotlight.closing)}</p>
+            <p style="margin:8px 0 0;font-size:13px;color:#1a3a28;line-height:1.6;">Apply to ${escapeHtml(spotlight.contact)}: <a href="${escapeHtml(applyUrl)}" style="color:#1a7a46;font-weight:600;text-decoration:underline;">${escapeHtml(spotlight.applyEmail)}</a></p>
+          </td></tr>
+          <tr><td style="padding:14px 20px 18px;">
+            <a href="${escapeHtml(applyUrl)}" style="display:inline-block;background:#1a7a46;color:#ffffff;font-weight:600;font-size:13px;text-decoration:none;padding:8px 18px;border-radius:6px;">Apply by email &rarr;</a>
+          </td></tr>
+        </table>
+      </td>
+    </tr>`;
+}
+
+function buildNfvfFeaturedCard(nfvf, siteUrl) {
+  const applyUrl = trackUrl(nfvf.applyUrl, 'nfvf_featured');
+  const oppUrl = trackUrl(`${siteUrl}/opportunities/${nfvf.slug}`, 'nfvf_featured_detail');
+  return `
+    <tr>
+      <td style="padding:24px 16px 0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+          style="background:#f0faf4;border:1px solid #a3d9b8;border-radius:10px;overflow:hidden;">
+          <tr>
+            <td style="padding:16px 20px 6px;">
+              <span style="display:inline-block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#1a7a46;background:#c8efd8;padding:3px 10px;border-radius:4px;">
+                Featured Opportunity &middot; NFVF
+              </span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:4px 20px 0;">
+              <a href="${escapeHtml(oppUrl)}" style="color:#0f4a2b;font-weight:700;font-size:16px;text-decoration:none;line-height:1.4;">
+                ${escapeHtml(nfvf.title)}
+              </a>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:4px 20px 0;">
+              <span style="font-size:12px;color:#2a7a52;font-weight:600;">${escapeHtml(nfvf.organisation)}</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:8px 20px 0;">
+              <p style="margin:0;font-size:13px;color:#1a3a28;line-height:1.6;">${escapeHtml(nfvf.description)}</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:10px 20px 4px;">
+              <span style="font-size:12px;color:#eb5757;font-weight:700;">&#128197; Closing: ${escapeHtml(nfvf.deadline)}</span>
+              <span style="font-size:12px;color:#2a7a52;margin-left:12px;font-weight:600;">&#128181; ${escapeHtml(nfvf.amount)}</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:6px 20px 10px;">
+              <p style="margin:0;padding:10px 14px;background:#fff8e1;border-left:3px solid #f5a623;border-radius:0 6px 6px 0;font-size:12px;color:#5c3d00;line-height:1.6;">
+                <strong>&#9888;&#65039; Companies only</strong> &mdash; ${escapeHtml(nfvf.note)}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:4px 20px 18px;">
+              <a href="${escapeHtml(applyUrl)}"
+                style="display:inline-block;background:#1a7a46;color:#ffffff;font-weight:600;font-size:13px;text-decoration:none;padding:8px 18px;border-radius:6px;margin-right:8px;">
+                Apply on NFVF Portal &rarr;
+              </a>
+              <a href="${escapeHtml(oppUrl)}"
+                style="display:inline-block;color:#1a7a46;font-weight:600;font-size:13px;text-decoration:none;padding:8px 0;">
+                Full details
+              </a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>`;
+}
+
 function buildMemberSpotlightCard(member) {
   if (!member) return '';
   const profileUrl = trackUrl(`${siteUrl}/m/${member.username}`, 'member_spotlight');
@@ -401,6 +636,87 @@ function buildMemberSpotlightCard(member) {
           </td></tr>
           <tr><td style="padding:14px 22px 20px;">
             ${buttons}
+          </td></tr>
+        </table>
+      </td>
+    </tr>`;
+}
+
+function buildAfxSpotlightCard(afx) {
+  if (!afx || !afx.enabled) return '';
+  const afxUrl = trackUrl(`${siteUrl}/afx`, 'afx_spotlight');
+  const ochre = '#d98e2b';
+  const ink = '#1f1813';
+
+  // Three producer-tier mailto buttons — replies self-segment by subject line.
+  const tierButtons = afx.tiers.map((t) => {
+    const subject = encodeURIComponent(`AFX Producer — ${t.label} (${t.note})`);
+    const body = encodeURIComponent(`Hi FRA team,\n\nI'd like to join AFX as a ${t.label.toLowerCase()} producer (${t.note}).\n\nName:\nCompany (if any):\nCountry:\nA line about my slate:\n`);
+    const href = `mailto:${afx.mailto}?subject=${subject}&body=${body}`;
+    return `
+      <td style="padding:5px;" align="center">
+        <a href="${href}" style="display:block;background:#fffdf8;border:1.5px solid ${ochre};border-radius:10px;padding:12px 10px;text-decoration:none;">
+          <span style="display:block;font-size:15px;font-weight:700;color:${ink};">${escapeHtml(t.label)}</span>
+          <span style="display:block;font-size:11px;color:#8a5a12;margin-top:3px;">${escapeHtml(t.note)}</span>
+        </a>
+      </td>`;
+  }).join('');
+
+  return `
+    <tr>
+      <td style="padding:8px 24px 0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #ece4d4;border-radius:14px;overflow:hidden;background:#faf7f0;">
+          <tr><td style="padding:20px 22px 10px;">
+            <p style="margin:0;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1.5px;color:${ochre};">${escapeHtml(afx.eyebrow)}</p>
+          </td></tr>
+          <tr><td style="padding:0 22px;" align="center">
+            <a href="${escapeHtml(afxUrl)}" style="text-decoration:none;">
+              <img src="${escapeHtml(afx.gifUrl)}" alt="AFX — African Film Exchange" width="${afx.gifWidth}" height="${afx.gifHeight}" style="width:100%;max-width:${afx.gifWidth}px;height:auto;display:block;border-radius:12px;border:1px solid #ece4d4;" />
+            </a>
+          </td></tr>
+          <tr><td style="padding:16px 22px 4px;">
+            <a href="${escapeHtml(afxUrl)}" style="color:${ink};text-decoration:none;font-size:21px;font-weight:700;line-height:1.25;">${escapeHtml(afx.headline)}</a>
+          </td></tr>
+          <tr><td style="padding:10px 22px 4px;">
+            <p style="margin:0;font-size:14px;line-height:1.6;color:#4a4038;">${escapeHtml(afx.blurb)}</p>
+          </td></tr>
+          <tr><td style="padding:16px 22px 6px;">
+            <p style="margin:0;font-size:13px;font-weight:600;color:${ink};">${escapeHtml(afx.ctaLine)}</p>
+          </td></tr>
+          <tr><td style="padding:4px 17px 20px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${tierButtons}</tr></table>
+          </td></tr>
+        </table>
+      </td>
+    </tr>`;
+}
+
+function buildNewsSpotlightCard(story) {
+  if (!story) return '';
+  const storyUrl = trackUrl(story.slug ? `${siteUrl}/news/${story.slug}` : `${siteUrl}/news`, 'news_spotlight');
+  const imageHtml = story.imageUrl
+    ? `<tr><td style="padding:0 22px;" align="center">
+        <a href="${escapeHtml(storyUrl)}" style="text-decoration:none;">
+          <img src="${escapeHtml(story.imageUrl)}" alt="${escapeHtml(story.title)}" width="552" style="width:100%;max-width:552px;height:auto;display:block;border-radius:10px;border:1px solid #e8e8e8;" />
+        </a>
+      </td></tr>`
+    : '';
+  return `
+    <tr>
+      <td style="padding:8px 24px 0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e8e8e8;border-radius:12px;overflow:hidden;background:#fafaf8;">
+          <tr><td style="padding:20px 22px 12px;">
+            <p style="margin:0;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1.5px;color:#9b9a97;">Spotlight &middot; ${escapeHtml(story.category || 'Industry News')}</p>
+          </td></tr>
+          ${imageHtml}
+          <tr><td style="padding:16px 22px 4px;">
+            <a href="${escapeHtml(storyUrl)}" style="color:#37352f;text-decoration:none;font-size:20px;font-weight:700;line-height:1.3;">${escapeHtml(story.title)}</a>
+          </td></tr>
+          <tr><td style="padding:10px 22px 4px;">
+            <p style="margin:0;font-size:14px;line-height:1.6;color:#37352f;">${escapeHtml(story.summary)}</p>
+          </td></tr>
+          <tr><td style="padding:16px 22px 20px;">
+            <a href="${escapeHtml(storyUrl)}" style="display:inline-block;background:#37352f;color:#ffffff;font-weight:600;font-size:13px;text-decoration:none;padding:9px 22px;border-radius:6px;">Read the full story &rarr;</a>
           </td></tr>
         </table>
       </td>
@@ -465,19 +781,29 @@ function buildIndustryListingsSection(listings, siteUrl) {
   let rows = '';
   for (const listing of listings) {
     const name = escapeHtml(listing.name || '');
-    const cat = escapeHtml(listing.category || '');
-    const location = [listing.city, listing.country].filter(Boolean).map(escapeHtml).join(', ');
-    const desc = escapeHtml(truncate(listing.description, 110));
+    const firstSentence = ((listing.description || '').match(/^[^.!?]+[.!?]?/) || [''])[0].trim();
+    const desc = escapeHtml(truncate(firstSentence, 110));
     const url = listing.website
       ? trackUrl(listing.website, 'industry_directory')
       : trackUrl(`${siteUrl}/directory`, 'industry_directory');
+    const logoHtml = listing.logo_url
+      ? `<td style="width:52px;vertical-align:middle;padding-right:14px;">
+          <a href="${escapeHtml(url)}" style="text-decoration:none;">
+            <img src="${escapeHtml(listing.logo_url)}" alt="${name}" width="48" height="48" style="width:48px;height:48px;border-radius:10px;object-fit:contain;display:block;background:#ffffff;" />
+          </a>
+        </td>`
+      : '';
     rows += `
       <tr>
         <td style="padding:12px 16px;border-bottom:1px solid #f0f0f0;">
-          <a href="${escapeHtml(url)}" style="color:#37352f;font-weight:600;font-size:15px;text-decoration:none;">${name}</a>
-          ${cat ? `<span style="display:inline-block;margin-left:8px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:#9b9a97;background:#f7f6f3;padding:2px 7px;border-radius:4px;">${cat}</span>` : ''}
-          ${location ? `<br/><span style="color:#9b9a97;font-size:12px;">&#127759; ${location}</span>` : ''}
-          ${desc ? `<br/><span style="color:#787774;font-size:13px;line-height:1.5;">${desc}</span>` : ''}
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+              ${logoHtml}
+              <td style="vertical-align:middle;">
+                <a href="${escapeHtml(url)}" style="color:#787774;font-size:13px;line-height:1.5;text-decoration:none;">${desc}</a>
+              </td>
+            </tr>
+          </table>
         </td>
       </tr>`;
   }
@@ -501,21 +827,63 @@ function buildIndustryListingsSection(listings, siteUrl) {
     </tr>`;
 }
 
-function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, weekLabel, callSheetListings, communitySpotlights, partners, episodeNumber, itcOpportunity, industryListings, featuredMember, featuredListing }) {
-  // Deduplicate: if an opp appears in closingSoon, don't show it again in newlyOpen or justAdded
+function buildFeaturedCalls(calls) {
+  if (!calls) return '';
+  const cards = calls.items.map(c => {
+    const url = escapeHtml(trackUrl(`${siteUrl}/opportunities/${c.slug}`, 'featured_call'));
+    return `
+    <tr>
+      <td style="padding:8px 16px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e8e8e8;border-radius:10px;overflow:hidden;">
+          <tr><td><a href="${url}"><img src="${escapeHtml(c.imageUrl)}" alt="${escapeHtml(c.title)}" width="606" style="width:100%;max-width:606px;height:auto;display:block;" /></a></td></tr>
+          <tr><td style="padding:14px 18px 16px;">
+            <p style="margin:0 0 4px;font-size:12px;font-weight:700;color:#b8860b;">${escapeHtml(c.deadline)}</p>
+            <a href="${url}" style="color:#37352f;font-weight:700;font-size:17px;text-decoration:none;line-height:1.35;">${escapeHtml(c.title)}</a>
+            <p style="margin:6px 0 10px;font-size:13px;line-height:1.6;color:#787774;">${escapeHtml(c.summary)}</p>
+            <a href="${url}" style="font-size:13px;font-weight:600;color:#2f80ed;text-decoration:none;">View listing &rarr;</a>
+          </td></tr>
+        </table>
+      </td>
+    </tr>`;
+  }).join('');
+  // No section heading: the edition headline above already introduces these cards.
+  return '<tr><td style="height:12px;"></td></tr>' + cards;
+}
+
+function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, weekLabel, callSheetListings, communitySpotlights, partners, episodeNumber, itcOpportunity, nfvfOpportunity, industryListings, featuredMember, featuredListing }) {
+  // Deduplicate: if an opp appears in closingSoon, don't show it again in newlyOpen or justAdded.
+  // Also exclude any opp that has its own featured card (NFVF / ITC) from the list sections.
   const closingIds = new Set(closingSoon.map(o => o.id));
   const openIds = new Set(newlyOpen.map(o => o.id));
-  const filteredOpen = newlyOpen.filter(o => !closingIds.has(o.id));
-  const filteredAdded = justAdded.filter(o => !closingIds.has(o.id) && !openIds.has(o.id));
+  const featuredOppSlugs = new Set([
+    nfvfOpportunity?.slug,
+    itcOpportunity?.slug,
+    ...(FEATURED_CALLS?.items.map(c => c.slug) || []),
+  ].filter(Boolean));
+  const filteredOpen = newlyOpen.filter(o => !closingIds.has(o.id) && !featuredOppSlugs.has(o.slug));
+  const filteredAdded = justAdded.filter(o => !closingIds.has(o.id) && !openIds.has(o.id) && !featuredOppSlugs.has(o.slug));
 
-  let sections = '';
+  let sections = buildWritersSpotlightCard(WRITERS_SPOTLIGHT);
 
-  // ── Featured: Directory Listing Spotlight (preferred) ──
+  sections += buildFeaturedCalls(FEATURED_CALLS);
+
+  // ── Featured: AFX video spotlight (lead) ──
+  sections += buildAfxSpotlightCard(AFX_SPOTLIGHT);
+
+  // ── Featured: Directory Listing Spotlight leads when set; otherwise News Spotlight leads ──
   if (featuredListing) {
     sections += buildListingSpotlightCard(featuredListing);
   } else if (featuredMember) {
-    // ── Featured: Member Spotlight (fallback) ──
+    // ── Featured: Member Spotlight (fallback when no listing) ──
     sections += buildMemberSpotlightCard(featuredMember);
+  }
+
+  // ── Featured: News Story Spotlight (secondary when listing is set, lead otherwise) ──
+  sections += buildNewsSpotlightCard(NEWS_SPOTLIGHT);
+
+  // ── Featured: NFVF Opportunity ──
+  if (nfvfOpportunity) {
+    sections += buildNfvfFeaturedCard(nfvfOpportunity, siteUrl);
   }
 
   // ── Featured: ITC Opportunity ──
@@ -553,27 +921,36 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
     sections += '</table></td></tr>';
   }
 
-  // ── Mid-newsletter: Support the team ──
-  sections += `
+  // ── Section 4: Latest News (exclude the spotlighted story) ──
+  const newsRest = NEWS_SPOTLIGHT ? news.filter(n => n.slug !== NEWS_SPOTLIGHT.slug) : news;
+  if (newsRest.length > 0) {
+    sections += buildSectionHeading('Latest News', 'This week in African film');
+
+    // Image mosaic — clickable thumbnails from this week's stories
+    const mosaicItems = newsRest
+      .filter(n => n.image_url && !/\.mp4($|\?)/i.test(n.image_url))
+      .slice(0, 3);
+    if (mosaicItems.length > 0) {
+      const thumbWidth = Math.floor(576 / mosaicItems.length) - 8;
+      const thumbCells = mosaicItems.map(n => {
+        const thumbUrl = trackUrl(n.slug ? `${siteUrl}/news/${n.slug}` : `${siteUrl}/news`, 'news_mosaic');
+        return `
+              <td style="padding:4px;" width="${Math.floor(100 / mosaicItems.length)}%">
+                <a href="${escapeHtml(thumbUrl)}" style="text-decoration:none;">
+                  <img src="${escapeHtml(n.image_url)}" alt="${escapeHtml(n.title)}" width="${thumbWidth}" height="110" style="width:100%;height:110px;object-fit:cover;display:block;border-radius:8px;border:1px solid #e8e8e8;background:#f7f6f3;" />
+                </a>
+              </td>`;
+      }).join('');
+      sections += `
       <tr>
-        <td style="padding:28px 16px 0;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f6f3;border-radius:8px;">
-            <tr>
-              <td style="padding:16px 20px;text-align:center;">
-                <p style="margin:0 0 4px;font-size:14px;color:#37352f;font-weight:600;">Support the team &#9749;</p>
-                <p style="margin:0 0 12px;font-size:13px;color:#787774;line-height:1.5;">We keep this free for African filmmakers. Every contribution helps.</p>
-                <a href="https://pay.yoco.com/celebration-house-entertainment" style="display:inline-block;background:#37352f;color:#ffffff;font-weight:600;font-size:13px;text-decoration:none;padding:8px 20px;border-radius:6px;">Buy the team a coffee</a>
-              </td>
-            </tr>
-          </table>
+        <td style="padding:0 12px 8px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${thumbCells}</tr></table>
         </td>
       </tr>`;
+    }
 
-  // ── Section 4: News ──
-  if (news.length > 0) {
-    sections += buildSectionHeading('Industry News');
     sections += '<tr><td style="padding:0 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e8e8e8;border-radius:8px;overflow:hidden;">';
-    for (const item of news) {
+    for (const item of newsRest) {
       const slug = item.slug || '';
       const newsUrl = trackUrl(slug ? `${siteUrl}/news/${slug}` : `${siteUrl}/news`, 'news');
       const catLabel = (item.category || '').replace(/_/g, ' ');
@@ -664,10 +1041,26 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
   const totalOpps = closingSoon.length + filteredOpen.length + filteredAdded.length;
 
   // ── Build dynamic headline ──
-  // Lead with the top news story if available, otherwise use a curated feel
+  // Priority: NEWS_SPOTLIGHT → NFVF featured → top news story → default
   let headline = 'New doors opening for African filmmakers';
   let subline = `${totalOpps} curated opportunities inside — plus the news that matters this week.`;
-  if (news.length > 0) {
+  if (FEATURED_CALLS) {
+    ({ headline, subline } = FEATURED_CALLS);
+  } else if (NEWS_SPOTLIGHT) {
+    const leadTitle = NEWS_SPOTLIGHT.title;
+    headline = leadTitle.length > 70 ? leadTitle.slice(0, 67).replace(/\s+\S*$/, '') + '...' : leadTitle;
+    const extras = [];
+    if (totalOpps > 0) extras.push(`${totalOpps} opportunities`);
+    if (closingSoon.length > 0) extras.push(`${closingSoon.length} deadline${closingSoon.length !== 1 ? 's' : ''} closing soon`);
+    subline = extras.length > 0 ? `Plus ${extras.join(' and ')} inside.` : 'Read on for what matters this week.';
+  } else if (nfvfOpportunity) {
+    const leadTitle = nfvfOpportunity.title;
+    headline = leadTitle.length > 70 ? leadTitle.slice(0, 67).replace(/\s+\S*$/, '') + '...' : leadTitle;
+    const extras = [];
+    if (totalOpps > 0) extras.push(`${totalOpps} opportunities`);
+    if (closingSoon.length > 0) extras.push(`${closingSoon.length} deadline${closingSoon.length !== 1 ? 's' : ''} closing soon`);
+    subline = `Closes ${nfvfOpportunity.deadline}. ${extras.length > 0 ? `Plus ${extras.join(' and ')} inside.` : 'Read on for what matters this week.'}`;
+  } else if (news.length > 0) {
     // Use first news headline as the hook
     const leadTitle = news[0].title || '';
     if (leadTitle.length > 10) {
@@ -685,13 +1078,12 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
     const sponsors = partners.filter(p => p.tier === 'sponsor' || p.bundle === 'headline');
     const regularPartners = partners.filter(p => p.tier !== 'sponsor' && p.bundle !== 'headline');
 
-    // Headline sponsor banners
+    // Headline sponsor banners — logo + one-line description only
     for (const s of sponsors) {
       const sUrl = s.cta_url || s.website || siteUrl;
       const sName = escapeHtml(s.name);
-      const sAbout = escapeHtml(s.about || '').replace(/\n/g, '<br/>').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-      const sCta = escapeHtml(s.cta_text || 'Learn More');
-      const sFeatured = s.featured_image_url;
+      const firstLine = (s.about || '').split('\n').map(l => l.trim()).filter(Boolean)[0] || '';
+      const sAbout = escapeHtml(truncate(firstLine.replace(/\*\*(.+?)\*\*/g, '$1'), 110));
       const sLogo = s.logo_url;
 
       partnersSection += `
@@ -705,23 +1097,19 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
             <td style="padding:8px 24px 0;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-radius:12px;overflow:hidden;border:1px solid #e8e8e8;">
                 <tr>
-                  <td style="padding:20px 24px;">
+                  <td style="padding:14px 20px;">
                     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                       <tr>
-                        ${sLogo ? `<td style="width:52px;vertical-align:top;padding-right:16px;">
+                        ${sLogo ? `<td style="width:52px;vertical-align:middle;padding-right:14px;">
                           <a href="${escapeHtml(sUrl)}" style="text-decoration:none;">
                             <img src="${escapeHtml(sLogo)}" alt="${sName}" width="48" height="48" style="width:48px;height:48px;border-radius:10px;object-fit:contain;display:block;" />
                           </a>
                         </td>` : ''}
-                        <td style="vertical-align:top;">
-                          <a href="${escapeHtml(sUrl)}" style="color:#37352f;font-weight:700;font-size:17px;text-decoration:none;line-height:1.3;">${sName}</a>
-                          <p style="margin:6px 0 0;font-size:13px;line-height:1.6;color:#787774;">${sAbout}</p>
+                        <td style="vertical-align:middle;">
+                          <a href="${escapeHtml(sUrl)}" style="color:#787774;font-size:13px;line-height:1.5;text-decoration:none;">${sAbout}</a>
                         </td>
                       </tr>
                     </table>
-                    <div style="padding-top:16px;text-align:center;">
-                      <a href="${escapeHtml(sUrl)}" style="display:inline-block;background:#37352f;color:#ffffff;font-weight:600;font-size:14px;text-decoration:none;padding:10px 28px;border-radius:8px;">${sCta} &rarr;</a>
-                    </div>
                   </td>
                 </tr>
               </table>
@@ -858,8 +1246,41 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
 
 // ─── Plain text fallback generator ───────────────────────────────────────────
 
-function buildPlainText({ closingSoon, newlyOpen, justAdded, news, proTip, weekLabel, callSheetListings, itcOpportunity, industryListings, featuredListing }) {
+function buildPlainText({ closingSoon, newlyOpen, justAdded, news, proTip, weekLabel, callSheetListings, itcOpportunity, nfvfOpportunity, industryListings, featuredListing }) {
   let text = `FILM RESOURCE AFRICA — Weekly Opportunities Digest\nWeek of ${weekLabel}\n\n`;
+
+  if (FEATURED_CALLS) {
+    text += `--- ${FEATURED_CALLS.heading.toUpperCase()} ---\n\n`;
+    for (const c of FEATURED_CALLS.items) {
+      text += `${c.title}\n${c.deadline}\n${c.summary}\n${siteUrl}/opportunities/${c.slug}\n\n`;
+    }
+  }
+
+  if (WRITERS_SPOTLIGHT) {
+    const spotlight = WRITERS_SPOTLIGHT;
+    text += `--- MAIN SPOTLIGHT · PAID TRAINING ---\n\n${spotlight.title}\n\n`;
+    text += `${spotlight.description}\n\n${spotlight.training}\n\n${spotlight.eligibility}\n\n`;
+    text += `To apply, send:\n${spotlight.submissions.map(item => `- ${item}`).join('\n')}\n\n`;
+    text += `Deadline: ${spotlight.deadline}\nInterviews: ${spotlight.interviews}\nCourse starts: ${spotlight.startDate}\n\n`;
+    text += `${spotlight.closing}\nApply to ${spotlight.contact}: ${spotlight.applyEmail}\n\n`;
+  }
+
+  if (AFX_SPOTLIGHT && AFX_SPOTLIGHT.enabled) {
+    text += `--- SPOTLIGHT · ${AFX_SPOTLIGHT.headline.toUpperCase()} ---\n\n`;
+    text += `${AFX_SPOTLIGHT.blurb}\n\n`;
+    text += `${AFX_SPOTLIGHT.ctaLine}\n`;
+    for (const t of AFX_SPOTLIGHT.tiers) {
+      text += `  • ${t.label} (${t.note}) — email ${AFX_SPOTLIGHT.mailto}, subject "AFX Producer — ${t.label}"\n`;
+    }
+    text += `\n`;
+  }
+
+  if (NEWS_SPOTLIGHT) {
+    text += `--- SPOTLIGHT · ${(NEWS_SPOTLIGHT.category || 'Industry News').toUpperCase()} ---\n\n`;
+    text += `${NEWS_SPOTLIGHT.title}\n`;
+    text += `${NEWS_SPOTLIGHT.summary}\n`;
+    text += `Read: ${siteUrl}/news/${NEWS_SPOTLIGHT.slug}\n\n`;
+  }
 
   if (featuredListing) {
     text += `--- DIRECTORY SPOTLIGHT ---\n\n`;
@@ -870,6 +1291,15 @@ function buildPlainText({ closingSoon, newlyOpen, justAdded, news, proTip, weekL
     if (featuredListing.notableProjects) text += `Notable projects: ${featuredListing.notableProjects}\n`;
     if (featuredListing.website) text += `Website: ${featuredListing.website}\n`;
     text += `Profile: ${siteUrl}/industry\n\n`;
+  }
+
+  if (nfvfOpportunity) {
+    text += `--- FEATURED FUND · NFVF × NETHERLANDS FILM FUND ---\n\n`;
+    text += `${nfvfOpportunity.title}\n`;
+    text += `${nfvfOpportunity.organisation}\n`;
+    text += `${nfvfOpportunity.description}\n`;
+    text += `Amount: ${nfvfOpportunity.amount} | Deadline: ${nfvfOpportunity.deadline}\n`;
+    text += `Apply: ${nfvfOpportunity.applyUrl}\n\n`;
   }
 
   if (itcOpportunity) {
@@ -1071,12 +1501,12 @@ async function main() {
     fetchClosingSoon(),
     fetchNewlyOpen(),
     fetchJustAdded(),
-    fetchRecentNews(),
-    fetchProTip(),
+    OPPORTUNITIES_ONLY ? [] : fetchRecentNews(),
+    OPPORTUNITIES_ONLY ? null : fetchProTip(),
     fetchCallSheetListings(),
-    fetchCommunitySpotlights(),
+    OPPORTUNITIES_ONLY ? [] : fetchCommunitySpotlights(),
     fetchPartners(),
-    fetchIndustryListings(),
+    OPPORTUNITIES_ONLY ? [] : fetchIndustryListings(),
   ]);
 
   console.log(`  Closing soon: ${closingSoon.length}`);
@@ -1091,14 +1521,33 @@ async function main() {
   console.log(`  ITC featured: ${ITC_OPPORTUNITY ? 'yes' : 'no'}`);
   console.log(`  Member spotlight: ${FEATURED_MEMBER ? FEATURED_MEMBER.name : 'none'}`);
   console.log(`  Listing spotlight: ${FEATURED_LISTING ? FEATURED_LISTING.name : 'none'}`);
+  console.log(`  News spotlight: ${NEWS_SPOTLIGHT ? truncate(NEWS_SPOTLIGHT.title, 60) : 'none'}`);
+
+  // Promote any "open" opportunity whose deadline is TODAY into Closing Soon (urgent, red) —
+  // otherwise a same-day deadline hides in "Open for Applications". Dedup handles the rest.
+  const todayStr = new Date().toISOString().split('T')[0];
+  const dueToday = newlyOpen.filter(o => o.deadline_date === todayStr);
+  const closingSoonAll = [...dueToday, ...closingSoon];
+  if (dueToday.length > 0) console.log(`  Due TODAY (promoted to Closing Soon): ${dueToday.map(o => o.title).join(', ')}`);
 
   // 3. Generate newsletter HTML
-  const data = { closingSoon, newlyOpen, justAdded, news, proTip, weekLabel, callSheetListings, communitySpotlights, partners, episodeNumber, itcOpportunity: ITC_OPPORTUNITY, industryListings, featuredMember: FEATURED_MEMBER, featuredListing: FEATURED_LISTING };
+  const data = { closingSoon: closingSoonAll, newlyOpen, justAdded, news, proTip, weekLabel, callSheetListings, communitySpotlights, partners, episodeNumber, itcOpportunity: ITC_OPPORTUNITY, nfvfOpportunity: NFVF_OPPORTUNITY, industryListings, featuredMember: FEATURED_MEMBER, featuredListing: FEATURED_LISTING };
   const html = buildNewsletterHtml(data);
   const plainText = buildPlainText(data);
-  // Dynamic subject line — lead with directory spotlight when present, then member spotlight
+  // Dynamic subject line — lead with the AFX spotlight, then NFVF, then news, then directory, then member
   let subject;
-  if (FEATURED_LISTING) {
+  if (FEATURED_CALLS) {
+    subject = `FRA Weekly — ${weekLabel} · ${FEATURED_CALLS.headline}`;
+  } else if (WRITERS_SPOTLIGHT) {
+    subject = `FRA Weekly — ${weekLabel} · ${WRITERS_SPOTLIGHT.title}`;
+  } else if (AFX_SPOTLIGHT && AFX_SPOTLIGHT.enabled) {
+    subject = `FRA Weekly — ${weekLabel} · Introducing AFX, the African Film Exchange`;
+  } else if (NFVF_OPPORTUNITY) {
+    subject = `FRA Weekly — ${weekLabel} · Featured Fund: ${NFVF_OPPORTUNITY.title.length > 50 ? NFVF_OPPORTUNITY.title.slice(0, 47).replace(/\s+\S*$/, '') + '...' : NFVF_OPPORTUNITY.title}`;
+  } else if (NEWS_SPOTLIGHT) {
+    const shortTitle = NEWS_SPOTLIGHT.title.length > 60 ? NEWS_SPOTLIGHT.title.slice(0, 57).replace(/\s+\S*$/, '') + '...' : NEWS_SPOTLIGHT.title;
+    subject = `FRA Weekly — ${weekLabel} · ${shortTitle}`;
+  } else if (FEATURED_LISTING) {
     subject = `FRA Weekly — ${weekLabel} · Directory Spotlight: ${FEATURED_LISTING.name}`;
   } else if (FEATURED_MEMBER) {
     subject = `FRA Weekly — ${weekLabel} · Founding Member Spotlight: ${FEATURED_MEMBER.name}`;
