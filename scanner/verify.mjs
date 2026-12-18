@@ -15,7 +15,7 @@ import { browserHeaders } from './lib/browser.mjs';
 import { loadScannerConfig } from './lib/config.mjs';
 import { createDb, hasVerificationColumn, loadEnv } from './lib/db.mjs';
 import { setExcludeDomains } from './lib/extract.mjs';
-import { safeFetch } from './lib/leads.mjs';
+import { readCapped, safeFetch } from './lib/leads.mjs';
 import { copyImage, verifyRow } from './lib/proof.mjs';
 
 const TO_REVIEW = new Set(['pending', 'unverified', 'needs_enrichment']);
@@ -29,7 +29,7 @@ async function readPage(url) {
   try {
     const res = await safeFetch(url, { headers: browserHeaders(), signal: AbortSignal.timeout(15000) });
     const isHtml = /html/i.test(res.headers.get('content-type') || '');
-    return { status: res.status, url: res.url || url, html: res.ok && isHtml ? (await res.text()).slice(0, 1_000_000) : '' };
+    return { status: res.status, url: res.url || url, html: res.ok && isHtml ? (await readCapped(res, 1_000_000)).buf.toString('utf8') : '' };
   } catch {
     return { status: null, url, html: '' };
   }
@@ -73,7 +73,7 @@ async function main() {
   let failed = 0;
   for (const row of queue) {
     try {
-      const patch = await verifyRow(row, { rows, readPage, copyImage: copy });
+      const patch = await verifyRow(row, { rows, readPage, copyImage: copy, storageBase: env.NEXT_PUBLIC_SUPABASE_URL });
       const v = patch.verification;
       console.log(`  [${row.id}] ${String(row.title).slice(0, 50)} → page ${v.page.status ?? 'unreadable'}, ${v.eligibility.verdict}, deadline ${v.deadline.date ?? 'not found'}${v.duplicates.length ? `, duplicate? ${v.duplicates}` : ''}${patch.og_image_url ? ', image stored' : ''}`);
       if (dryRun) for (const q of [v.eligibility.quote, v.deadline.quote]) console.log(`        “${q ?? '—'}”`);

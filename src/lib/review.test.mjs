@@ -74,9 +74,12 @@ test('rejecting keeps the row, records why, and takes it off the site', () => {
   assert.ok(rejectionPatch('x'.repeat(500), NOW).review_reason.length <= 160);
 });
 
-test('public submissions cannot set review or proof fields', () => {
-  const clean = publicFields({ title: 'x', 'Apply:': 'https://x.example', verification: {}, review_locked_at: 'now', review_reason: 'r', health: 'ok', id: 3 });
-  assert.deepEqual(clean, { title: 'x', 'Apply:': 'https://x.example' });
+test('public submissions keep only the fields the submit form sends', () => {
+  const form = { title: 'x', 'Apply:': 'https://x.example', 'Next Deadline': '1 May', logo: 'https://x.example/l.png' };
+  const extra = { id: 3, status: 'approved', verification: {}, review_locked_at: 'now', health: 'ok', og_image_url: 'u',
+    member_id: 'm', votes: 999, slug: 's', deadline_date: '2027-01-01', directory_destination: 'directory_funds',
+    last_verified_at: 'now', application_status: 'open', some_future_column: 1 };
+  assert.deepEqual(publicFields({ ...form, ...extra }), form);
 });
 
 test('a proven future deadline fills an empty date, and nothing else', () => {

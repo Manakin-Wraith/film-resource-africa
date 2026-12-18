@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pageLines, eligibility, deadlineProof, ogImageUrl, copyImage, duplicateIds, verifyRow } from '../lib/proof.mjs';
+import { readCapped } from '../lib/leads.mjs';
 import { classifyCandidate } from '../lib/classify.mjs';
 import { setExcludeDomains } from '../lib/extract.mjs';
 
@@ -48,7 +49,7 @@ test('ogImageUrl resolves relative image links', () => {
   assert.equal(ogImageUrl('<p>none</p>', 'https://f.example/'), null);
 });
 
-const image = (type, bytes) => ({ ok: true, headers: new Headers({ 'content-type': type }), arrayBuffer: async () => new Uint8Array(bytes).buffer });
+const image = (type, bytes) => new Response(new Uint8Array(bytes), { headers: { 'content-type': type } });
 
 test('copyImage stores only real, reasonably sized raster images', async () => {
   const uploads = [];
@@ -127,4 +128,40 @@ test('a call name or heading that mentions Africa is not proof of who may apply 
 test('"research-based" work is not a residency restriction (seen on a real page)', () => {
   assert.equal(eligibility(['Work can be research-based; the exhibition is limited to the garage.']).verdict, 'unknown');
   assert.equal(eligibility(['Only artists based in Europe.']).verdict, 'excluded');
+});
+
+// A body with no Content-Length that would run to 100 MB; `sent` records how much was pulled.
+function endless(type) {
+  const state = { sent: 0, cancelled: false };
+  const body = new ReadableStream({
+    pull(c) { state.sent += 100_000; c.enqueue(new Uint8Array(100_000).fill(97)); if (state.sent >= 100_000_000) c.close(); },
+    cancel() { state.cancelled = true; },
+  });
+  return { res: new Response(body, { headers: { 'content-type': type } }), state };
+}
+
+test('copyImage stops downloading once an image passes the size limit', async () => {
+  const { res, state } = endless('image/jpeg');
+  assert.equal(await copyImage('https://f.example/a.jpg', { fetchFile: async () => res, upload: async () => 'x' }), null);
+  assert.ok(state.sent < 3_000_000, `pulled ${state.sent}`);
+  assert.ok(state.cancelled);
+});
+
+test('readCapped keeps only the first bytes of an oversized page', async () => {
+  const { res, state } = endless('text/html');
+  const { buf, truncated } = await readCapped(res, 1_000_000);
+  assert.equal(buf.length, 1_000_000);
+  assert.equal(truncated, true);
+  assert.ok(state.sent < 2_000_000 && state.cancelled, `pulled ${state.sent}`);
+  assert.deepEqual(await readCapped(new Response('short'), 100), { buf: Buffer.from('short'), truncated: false });
+});
+
+test('only an image in our own storage counts as already stored', async () => {
+  const run = async (og_image_url) => {
+    const copied = [];
+    await verifyRow({ ...row, og_image_url }, { ...deps, storageBase: 'https://db.example', copyImage: async (u) => { copied.push(u); return null; } });
+    return copied.length;
+  };
+  assert.equal(await run('https://db.example/storage/v1/object/public/directory-logos/a.jpg'), 0);
+  assert.equal(await run('https://evil.example/storage/v1/object/public/a.jpg'), 1);
 });

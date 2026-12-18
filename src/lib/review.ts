@@ -98,9 +98,12 @@ export function suggestedDate(row: { deadline_date?: string | null; verification
   return found && found >= now.toISOString().slice(0, 10) ? found : '';
 }
 
-// Submit forms are public endpoints: a submitter must not set the fields that review and proof rely on.
+// Submit forms are public endpoints, so only the fields the form sends are kept. Anything else is set by us.
+const SUBMITTABLE = [
+  'title', 'For Films or Series?', 'What Is It?', 'Who Can Apply / Eligibility', 'What Do You Get If Selected?',
+  'What to Submit', 'Cost', 'Next Deadline', 'Apply:', 'Strongest Submission Tips', 'CALENDAR REMINDER:', 'logo',
+];
+
 export function publicFields<T extends object>(form: T): T {
-  const clean = { ...form } as Record<string, unknown>;
-  for (const key of ['id', 'verification', 'review_locked_at', 'review_reason', 'health']) delete clean[key];
-  return clean as T;
+  return Object.fromEntries(Object.entries(form).filter(([key]) => SUBMITTABLE.includes(key))) as T;
 }

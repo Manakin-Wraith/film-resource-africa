@@ -91,6 +91,18 @@ export async function safeFetch(url, init = {}, { fetchImpl, lookup = dnsLookup,
   throw new Error('too many redirects');
 }
 
+// Reads at most `max` bytes of a body and drops the rest. Content-Length can be absent or wrong, so count.
+export async function readCapped(res, max) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body ?? []) {
+    chunks.push(chunk);
+    size += chunk.length;
+    if (size > max) break; // leaving the loop cancels the download
+  }
+  return { buf: Buffer.concat(chunks).subarray(0, max), truncated: size > max };
+}
+
 const CALL_TEXT = /\b(?:apply|applications?|submit|submissions?|call for|open call|guidelines|how to enter|official (?:site|website)|appel|candidatures?|inscri\w+|candidaturas?)\b/i;
 const CALL_PATH = /(?:apply|open-?call|call-for|submissions?|grants?|fellowship|funding|appel)/i;
 const NOT_A_CALL = /subscri|newsletter|advertis|privacy|terms|cookie|careers?|jobs?\b|donat|log-?in|sign-?up/i;
