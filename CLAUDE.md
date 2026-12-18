@@ -28,7 +28,7 @@ node scanner/monitor.mjs [--dry-run] [--ids=1,2,3] [--budget-minutes=20]    # re
 node scanner/report.mjs [--dry-run]                                         # weekly scanner health report
 ```
 
-Required env (`.env.local`, gitignored): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `NEXT_PUBLIC_SITE_URL`. Scanner discovery also needs `BRAVE_SEARCH_API_KEY` (free Brave Search API key; also a GitHub secret; never commit it). Scripts also use Gmail OAuth vars and `VAULT_GITHUB_*` (see `.github/workflows/daily-scan.yml`), and some root scripts still use `ANTHROPIC_API_KEY` (see the remaining-Anthropic list below). `scanner/discover.mjs` and `scanner/monitor.mjs` do not use Anthropic.
+Required env (`.env.local`, gitignored): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `NEXT_PUBLIC_SITE_URL`. Admin access (`/admin` and the admin server actions in `actions.ts`) is a Supabase magic-link session whose email is listed in `ADMIN_EMAILS` (comma-separated; unset means nobody is admin). Start every new admin action with `await requireAdmin()` (`src/lib/admin.ts`) and add it to `src/lib/adminEmails.test.mjs` (`node --test src/lib/adminEmails.test.mjs`). Scanner discovery also needs `BRAVE_SEARCH_API_KEY` (free Brave Search API key; also a GitHub secret; never commit it). Scripts also use Gmail OAuth vars and `VAULT_GITHUB_*` (see `.github/workflows/daily-scan.yml`), and some root scripts still use `ANTHROPIC_API_KEY` (see the remaining-Anthropic list below). `scanner/discover.mjs` and `scanner/monitor.mjs` do not use Anthropic.
 
 ## Architecture
 

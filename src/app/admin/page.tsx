@@ -1,6 +1,7 @@
 import { getAllOpportunities, getAllCallSheetListings, getAllDirectoryListings, getAllPartners, getAllNewsAdmin } from '@/app/actions';
 import AdminClient from '@/components/AdminClient';
-import { cookies } from 'next/headers';
+import { getAdminUser } from '@/lib/admin';
+import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 
 export const metadata = {
@@ -9,10 +10,7 @@ export const metadata = {
 };
 
 export default async function AdminPage() {
-  const cookieStore = await cookies();
-  const isAdmin = cookieStore.get('admin_auth')?.value === 'true';
-
-  if (!isAdmin) {
+  if (!(await getAdminUser())) {
     redirect('/admin/login');
   }
 
@@ -43,9 +41,8 @@ export default async function AdminPage() {
           </div>
           <form action={async () => {
             'use server';
-            const { cookies } = await import('next/headers');
-            const store = await cookies();
-            store.delete('admin_auth');
+            const supabase = await createSupabaseServerClient();
+            await supabase.auth.signOut();
             redirect('/admin/login');
           }}>
             <button type="submit" className="px-4 py-2 bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white rounded-lg transition-colors font-medium">

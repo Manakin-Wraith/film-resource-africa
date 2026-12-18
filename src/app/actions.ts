@@ -3,9 +3,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { Resend } from 'resend';
 import { revalidatePath } from 'next/cache';
-import { cookies } from 'next/headers';
 import { buildWelcomeEmailHtml } from '@/lib/welcomeEmail';
 import { getSessionUser } from '@/lib/supabase/server';
+import { getAdminUser, requireAdmin } from '@/lib/admin';
 import type { Country } from '@/lib/countries';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -117,6 +117,7 @@ export interface NewsItem {
 }
 
 export async function getAllOpportunities(): Promise<Opportunity[]> {
+  await requireAdmin();
   try {
     const { data, error } = await supabase
       .from('opportunities')
@@ -362,6 +363,7 @@ export async function getAllNews(): Promise<NewsItem[]> {
 }
 
 export async function getAllNewsAdmin(): Promise<NewsItem[]> {
+  await requireAdmin();
   try {
     const { data, error } = await supabase
       .from('news')
@@ -377,6 +379,7 @@ export async function getAllNewsAdmin(): Promise<NewsItem[]> {
 }
 
 export async function updateNewsItem(id: number, updatedFields: Partial<NewsItem>) {
+  await requireAdmin();
   const { data, error } = await supabase
     .from('news')
     .update(updatedFields)
@@ -389,6 +392,7 @@ export async function updateNewsItem(id: number, updatedFields: Partial<NewsItem
 }
 
 export async function deleteNewsItem(id: number) {
+  await requireAdmin();
   const { error } = await supabase
     .from('news')
     .delete()
@@ -446,6 +450,7 @@ export async function getJustAddedOpportunities(): Promise<Opportunity[]> {
 }
 
 export async function addOpportunity(newOpp: Omit<Opportunity, 'id'>) {
+  await requireAdmin();
   assertNoInlineImages(newOpp);
   const targetOpp = { status: 'approved' as const, ...newOpp };
   const { data, error } = await supabase
@@ -905,6 +910,7 @@ export async function deleteProject(token: string): Promise<{ deleted: number }>
 }
 
 export async function updateOpportunity(id: number, updatedFields: Partial<Opportunity>) {
+  await requireAdmin();
   assertNoInlineImages(updatedFields);
   const { data, error } = await supabase
     .from('opportunities')
@@ -918,6 +924,7 @@ export async function updateOpportunity(id: number, updatedFields: Partial<Oppor
 }
 
 export async function deleteOpportunity(id: number) {
+  await requireAdmin();
   const { error } = await supabase
     .from('opportunities')
     .delete()
@@ -1166,6 +1173,7 @@ export async function getCallSheetListings(): Promise<CallSheetListing[]> {
 }
 
 export async function getAllCallSheetListings(): Promise<CallSheetListing[]> {
+  await requireAdmin();
   try {
     const { data, error } = await supabase
       .from('call_sheet_listings')
@@ -1227,6 +1235,7 @@ export async function submitCallSheetListing(listing: Omit<CallSheetListing, 'id
 }
 
 export async function updateCallSheetListing(id: string, updatedFields: Partial<CallSheetListing>) {
+  await requireAdmin();
   const { data, error } = await supabase
     .from('call_sheet_listings')
     .update({ ...updatedFields, updated_at: new Date().toISOString() })
@@ -1239,6 +1248,7 @@ export async function updateCallSheetListing(id: string, updatedFields: Partial<
 }
 
 export async function deleteCallSheetListing(id: string) {
+  await requireAdmin();
   const { error } = await supabase
     .from('call_sheet_listings')
     .delete()
@@ -1258,10 +1268,9 @@ const LOGO_TYPES: Record<string, string> = {
   'image/gif': 'gif',
 };
 
-// Admin (cookie) or a signed-in member may upload; both opportunity forms sit behind one of those.
+// An admin or a signed-in member may upload; both opportunity forms sit behind one of those.
 export async function uploadOpportunityLogo(formData: FormData): Promise<string> {
-  const isAdmin = (await cookies()).get('admin_auth')?.value === 'true';
-  if (!isAdmin && !(await getCurrentMember())) throw new Error('Please sign in to upload a logo.');
+  if (!(await getAdminUser()) && !(await getCurrentMember())) throw new Error('Please sign in to upload a logo.');
 
   const file = formData.get('file') as File;
   if (!file || !file.size) throw new Error('No file provided');
@@ -1388,6 +1397,7 @@ export async function submitCommunitySpotlight(submission: CommunitySubmission) 
 // ─── Image Upload ───────────────────────────────────────────────────────────
 
 export async function uploadNewsImage(formData: FormData): Promise<string> {
+  await requireAdmin();
   const file = formData.get('file') as File;
   if (!file || !file.size) throw new Error('No file provided');
 
@@ -1487,6 +1497,7 @@ export async function getApprovedPartners(): Promise<Partner[]> {
 }
 
 export async function getAllPartners(): Promise<Partner[]> {
+  await requireAdmin();
   try {
     const { data, error } = await supabase
       .from('partners')
@@ -1503,6 +1514,7 @@ export async function getAllPartners(): Promise<Partner[]> {
 }
 
 export async function addPartner(partner: Omit<Partner, 'id' | 'created_at' | 'updated_at'>): Promise<Partner> {
+  await requireAdmin();
   const { data, error } = await supabase
     .from('partners')
     .insert(partner)
@@ -1529,6 +1541,7 @@ export async function addPartner(partner: Omit<Partner, 'id' | 'created_at' | 'u
 }
 
 export async function updatePartner(id: number, updates: Partial<Partner>): Promise<Partner> {
+  await requireAdmin();
   const { data, error } = await supabase
     .from('partners')
     .update(updates)
@@ -1578,6 +1591,7 @@ export async function updatePartner(id: number, updates: Partial<Partner>): Prom
 }
 
 export async function deletePartner(id: number): Promise<boolean> {
+  await requireAdmin();
   const { error } = await supabase
     .from('partners')
     .delete()
@@ -1676,6 +1690,7 @@ export async function getDirectoryListingsByCountry(countryName: string): Promis
 }
 
 export async function getAllDirectoryListings(): Promise<DirectoryListing[]> {
+  await requireAdmin();
   try {
     const { data, error } = await supabase
       .from('directory_listings')
@@ -1735,6 +1750,7 @@ export async function submitDirectoryListing(listing: Omit<DirectoryListing, 'id
 }
 
 export async function updateDirectoryListing(id: number, updatedFields: Partial<DirectoryListing>) {
+  await requireAdmin();
   const { data, error } = await supabase
     .from('directory_listings')
     .update({ ...updatedFields, updated_at: new Date().toISOString() })
@@ -1747,6 +1763,7 @@ export async function updateDirectoryListing(id: number, updatedFields: Partial<
 }
 
 export async function deleteDirectoryListing(id: number) {
+  await requireAdmin();
   const { error } = await supabase
     .from('directory_listings')
     .delete()
