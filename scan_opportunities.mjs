@@ -1,4 +1,5 @@
 import { generateUniqueSummary, verifyAndFixSummary } from './summary_utils.mjs';
+import { expandQuery } from './scanner/lib/leads.mjs';
 
 // Guard: runs before any env, network or DB work. Opportunity rows are owned by scanner/discover.mjs
 // and scanner/monitor.mjs; this legacy script may only write them on explicit request.
@@ -836,7 +837,7 @@ async function scanGmail() {
 
 const SEARCH_QUERIES = SCANNER_CONFIG.sources.web_search.queries
   .filter(q => q.status === 'active')
-  .map(q => q.q);
+  .map(q => expandQuery(q.q));
 
 async function webSearch(query) {
   // Use a simple web search approach via fetch

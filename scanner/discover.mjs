@@ -32,6 +32,7 @@ import {
   detectCountry, detectGeoScope, regexExtractFields, parseDeadlineToDate, looksBlocked,
 } from './lib/extract.mjs';
 import { classifyCandidate, RULES_VERSION } from './lib/classify.mjs';
+import { expandQuery, followLeads, parseFeed, safeFetch } from './lib/leads.mjs';
 
 const nativeFetch = globalThis.fetch;
 const UA = 'Mozilla/5.0 FRA-Scanner/1.0';
@@ -68,7 +69,7 @@ const isPlatformDomain = (d) => !!d && (PLATFORM_DOMAINS.has(d) || PLATFORM_DOMA
 async function validateUrl(url) {
   if (!url) return false;
   try {
-    const res = await nativeFetch(url, { method: 'HEAD', headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10000), redirect: 'follow' });
+    const res = await safeFetch(url, { method: 'HEAD', headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10000) });
     return res.ok || res.status === 405;
   } catch { return false; }
 }
@@ -100,7 +101,7 @@ async function fetchOgImageForUrl(url) {
   try {
     let u = url.trim();
     if (!u.startsWith('http')) u = 'https://' + u;
-    const res = await nativeFetch(u, { headers: { 'User-Agent': UA, Accept: 'text/html' }, signal: AbortSignal.timeout(10000), redirect: 'follow' });
+    const res = await safeFetch(u, { headers: { 'User-Agent': UA, Accept: 'text/html' }, signal: AbortSignal.timeout(10000) });
     if (!res.ok) return null;
     const html = await res.text();
     const patterns = [
@@ -122,7 +123,7 @@ async function fetchOgImageForUrl(url) {
 async function fetchPageText(url) {
   if (!url) return '';
   try {
-    const res = await nativeFetch(url, { headers: browserHeaders(), signal: AbortSignal.timeout(12000), redirect: 'follow' });
+    const res = await safeFetch(url, { headers: browserHeaders(), signal: AbortSignal.timeout(12000) });
     if (!res.ok) return '';
     const html = await res.text();
     const text = html
@@ -301,6 +302,32 @@ export async function collectWebSearch(queries, { apiKey, isRelevant, counts, fe
   if (isQuotaLow(quota)) skipped.push(`web_search: Brave quota low (${quota.remaining} requests remaining${quota.limit ? ` of ${quota.limit}` : ''})`);
   const ok = webSearchOk({ expected: queries.length > 0, hasKey: true, attempted: ran, errors: searchErrors.length, fatal: !!fatal });
   return { items, skipped, ok, quota };
+}
+
+// ─── Source: news feeds (leads only) ─────────────────────────────────────────
+// A feed item is news about a call, never the call page, so it is only used to find the official link.
+
+export async function collectFeedLeads(feeds, { isRelevant, fetchImpl = nativeFetch, lookup }) {
+  const urls = [], skipped = [];
+  for (const feed of feeds.filter(f => f.status === 'active' && f.url)) {
+    try {
+      const res = await safeFetch(feed.url, { headers: browserHeaders(), signal: AbortSignal.timeout(15000) }, { fetchImpl, lookup });
+      if (!res.ok) { skipped.push(`rss:${feed.name}: HTTP ${res.status}`); continue; }
+      for (const item of parseFeed(await res.text())) {
+        if (hasOpportunitySignal(item.title, item.snippet) && isRelevant(`${item.title} ${item.snippet}`)) urls.push(item.url);
+      }
+    } catch (err) { skipped.push(`rss:${feed.name}: ${scrubUrls(err.message, 50)}`); }
+  }
+  return { urls, skipped };
+}
+
+// HTML of a page for link following; '' for errors, blocks and non-HTML files.
+async function fetchHtml(url) {
+  try {
+    const res = await safeFetch(url, { headers: browserHeaders(), signal: AbortSignal.timeout(12000) });
+    if (!res.ok || !/html/i.test(res.headers.get('content-type') || '')) return '';
+    return await res.text();
+  } catch { return ''; }
 }
 
 // ─── Source: key organisation pages ──────────────────────────────────────────
@@ -565,7 +592,7 @@ export async function screenCandidate(item, deps) {
   if (!(await validate(item.url))) return { ok: false, kind: 'dead', reason: 'dead URL', rejectUrl: null };
   if (isPlatformDomain(extractDomain(item.url))) return { ok: false, kind: 'reject', code: 'platform_domain', reason: 'platform domain — not an application page', rejectUrl: key };
   if (isExcludedDomain(item.url)) return { ok: false, kind: 'reject', code: 'excluded_domain', reason: 'excluded domain — false-positive source', rejectUrl: key };
-  if (item.source === 'Web Search' && isNewsArticleUrl(item.url)) return { ok: false, kind: 'reject', code: 'news_article_url', reason: 'news article URL from web search', rejectUrl: key };
+  if ((item.source === 'Web Search' || item.source === 'Followed link') && isNewsArticleUrl(item.url)) return { ok: false, kind: 'reject', code: 'news_article_url', reason: 'news article URL from web search', rejectUrl: key };
   const pageText = await fetchText(item.url);
   if (!pageText) return { ok: false, kind: 'reject', code: 'page_unreadable', reason: 'page unreadable / bot-blocked — cannot classify', rejectUrl: null };
   const cls = classifyCandidate({ title: item.title, snippet: item.snippet, pageText, url: item.url, source: item.source }, { config, now });
@@ -615,7 +642,7 @@ async function main() {
 
   console.log('\n🔍 Searching web for opportunities...');
   const wsConfig = config.sources.web_search;
-  const allActive = wsConfig.queries.filter(q => q.status === 'active').map(q => q.q);
+  const allActive = wsConfig.queries.filter(q => q.status === 'active').map(q => expandQuery(q.q));
   const activeQueries = selectQueries(allActive, { perRun: wsConfig.max_queries_per_run ?? DEFAULT_QUERIES_PER_RUN });
   console.log(`   ${activeQueries.length} of ${allActive.length} active queries this run (Brave Search, ${wsConfig.min_interval_ms ?? DEFAULT_MIN_INTERVAL_MS}ms apart)`);
   const ws = await collectWebSearch(activeQueries, {
@@ -632,6 +659,11 @@ async function main() {
   skippedSources.push(...kp.skipped);
   collected.push(...kp.items);
 
+  console.log('\n📰 Reading news feeds for leads...');
+  const feedLeads = await collectFeedLeads(config.sources.rss || [], { isRelevant });
+  skippedSources.push(...feedLeads.skipped);
+  console.log(`   ${feedLeads.urls.length} feed item(s) look like calls`);
+
   counts.collected = collected.length;
 
   // Known URLs/titles (DB, news, remembered rejects) are dropped BEFORE batching so fresh candidates fill the batch.
@@ -642,7 +674,10 @@ async function main() {
   console.log(`\n🎯 ${collected.length} collected, ${candidates.length} after dedup; processing ${batch.length}`);
   const wouldInsert = [];
 
-  for (const item of batch) {
+  // Roundups and news articles are not opportunities, but they link to them.
+  const FOLLOWABLE = new Set(['news_article_url', 'roundup_page']);
+  const leadPages = [];
+  const processItem = async (item) => {
     counts.processed++;
     const tag = item.title.slice(0, 55);
     const screen = await screenCandidate(item, { rejectedSet: memory.urls, config });
@@ -655,7 +690,8 @@ async function main() {
         counts.rejection_reasons[screen.code] = (counts.rejection_reasons[screen.code] || 0) + 1;
       }
       if (screen.rejectUrl) newRejected.push(screen.rejectUrl);
-      continue;
+      if (FOLLOWABLE.has(screen.code)) leadPages.push(item.url);
+      return;
     }
     const { pageText, cls } = screen;
 
@@ -688,7 +724,19 @@ async function main() {
         counts.failed++;
       }
     }
-  }
+  };
+  for (const item of batch) await processItem(item);
+
+  const alreadyKnown = (url) => [oppUrls, newsUrls, memory.urls].some(set => set.has(urlKey(url)));
+  const feedPages = feedLeads.urls.filter(u => !memory.urls.has(urlKey(u)));
+  const followed = await followLeads([...new Set([...leadPages, ...feedPages])], { fetchHtml, isKnown: alreadyKnown });
+  // Remembered so the same articles are not read again next run.
+  newRejected.push(...followed.followed.map(urlKey));
+  const linked = selectFreshCandidates(followed.items, { oppTitles, newsTitles, knownUrls: [oppUrls, newsUrls, memory.urls] });
+  counts.lead_pages = followed.followed.length;
+  counts.followed_links = linked.length;
+  console.log(`\n🔗 ${followed.followed.length} lead page(s) read, ${linked.length} official link(s) to check`);
+  for (const item of linked) await processItem(item);
 
   console.log('\n' + '─'.repeat(60));
   console.log(`📊 DISCOVERY SUMMARY — ${JSON.stringify(counts)}`);
