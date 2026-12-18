@@ -23,6 +23,7 @@ const ADMIN_ACTIONS = [
   'addOpportunity', 'updateOpportunity', 'deleteOpportunity', 'updateNewsItem', 'deleteNewsItem',
   'updateCallSheetListing', 'deleteCallSheetListing', 'updateDirectoryListing', 'deleteDirectoryListing',
   'addPartner', 'updatePartner', 'deletePartner', 'uploadNewsImage',
+  'approveOpportunity', 'rejectOpportunity',
 ];
 
 test('every admin server action starts with requireAdmin()', () => {

@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { Opportunity, updateOpportunity, deleteOpportunity, addOpportunity, CallSheetListing, updateCallSheetListing, deleteCallSheetListing, DirectoryListing, updateDirectoryListing, deleteDirectoryListing, Partner, addPartner, updatePartner, deletePartner, uploadDirectoryImage, uploadNewsImage, NewsItem, updateNewsItem, deleteNewsItem, uploadOpportunityLogo } from '@/app/actions';
+import OpportunityReview from '@/components/OpportunityReview';
+import { reviewTab } from '@/lib/review';
 import { prepareLogoFile } from '@/lib/prepareLogoFile';
 import { Edit2, Trash2, Plus, X, CheckCircle2, Clapperboard, Building2, Handshake, Upload, Crown, Star, Package, FileText, Sparkles, RefreshCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -19,7 +21,7 @@ export default function AdminClient({ initialData, callSheetData = [], directory
   const [editingNewsId, setEditingNewsId] = useState<number | null>(null);
   const [isAddingPartner, setIsAddingPartner] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
-  const [activeTab, setActiveTab] = useState<'approved' | 'pending' | 'callsheet' | 'industry' | 'partners' | 'spotlight'>('approved');
+  const [activeTab, setActiveTab] = useState<'approved' | 'pending' | 'archive' | 'callsheet' | 'industry' | 'partners' | 'spotlight'>('approved');
   const [newsFilter, setNewsFilter] = useState<'all' | 'published' | 'pending' | 'archived' | 'rejected'>('all');
   const router = useRouter();
 
@@ -46,7 +48,7 @@ export default function AdminClient({ initialData, callSheetData = [], directory
   };
 
   const handleDelete = async (id: number) => {
-    if (!confirm('Are you sure you want to delete this entry?')) return;
+    if (!confirm('Delete permanently? Discovery may find and add it again. To keep it off the site for good, use Review, then Reject.')) return;
     await deleteOpportunity(id);
     setData(data.filter(o => o.id !== id));
     router.refresh();
@@ -334,7 +336,13 @@ export default function AdminClient({ initialData, callSheetData = [], directory
     );
   }
 
-  const pendingOppCount = data.filter(o => o.status === 'pending').length;
+  const oppsFor = (tab: 'approved' | 'pending' | 'archive') => {
+    const wanted = tab === 'approved' ? 'live' : tab === 'pending' ? 'review' : 'archive';
+    const rows = data.filter(o => reviewTab(o.status) === wanted);
+    // Flagged rows first, so live problems are not buried.
+    return rows.sort((a, b) => Number(!!b.review_reason) - Number(!!a.review_reason));
+  };
+  const pendingOppCount = oppsFor('pending').length;
   const pendingCsCount = csData.filter(l => l.status === 'pending').length;
   const pendingDirCount = dirData.filter(l => l.status === 'pending').length;
   const pendingSpotlightCount = nData.filter(n => n.status === 'pending').length;
@@ -353,12 +361,18 @@ export default function AdminClient({ initialData, callSheetData = [], directory
             onClick={() => setActiveTab('pending')}
             className={`px-6 py-2 rounded-lg font-medium transition-colors flex items-center gap-2 ${activeTab === 'pending' ? 'bg-accent/20 text-accent border border-accent/20' : 'text-foreground/60 hover:text-foreground'}`}
           >
-            Pending
+            To review
             {pendingOppCount > 0 && (
               <span className="bg-accent text-white text-xs px-2 py-0.5 rounded-full">
                 {pendingOppCount}
               </span>
             )}
+          </button>
+          <button 
+            onClick={() => setActiveTab('archive')}
+            className={`px-6 py-2 rounded-lg font-medium transition-colors ${activeTab === 'archive' ? 'bg-foreground/[0.08]' : 'text-foreground/60 hover:text-foreground'}`}
+          >
+            Closed &amp; rejected
           </button>
           <button 
             onClick={() => setActiveTab('callsheet')}
@@ -427,53 +441,15 @@ export default function AdminClient({ initialData, callSheetData = [], directory
         ) : null}
       </div>
 
-      {/* Opportunities table (approved/pending tabs) */}
-      {(activeTab === 'approved' || activeTab === 'pending') && (
-        <div className="overflow-x-auto glass-card rounded-2xl">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-line">
-                <th className="p-4 font-heading text-sm opacity-60 uppercase tracking-wider">Title</th>
-                <th className="p-4 font-heading text-sm opacity-60 uppercase tracking-wider">Format</th>
-                <th className="p-4 font-heading text-sm opacity-60 uppercase tracking-wider">Votes</th>
-                <th className="p-4 font-heading text-sm opacity-60 uppercase tracking-wider">Deadline</th>
-                <th className="p-4 font-heading text-sm opacity-60 uppercase tracking-wider text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.filter(opp => (activeTab === 'approved' ? opp.status !== 'pending' : opp.status === 'pending')).map(opp => (
-                <tr key={opp.id} className="border-b border-line hover:bg-foreground/[0.04] transition-colors">
-                  <td className="p-4 font-medium">{opp.title}</td>
-                  <td className="p-4 opacity-80 text-sm">{opp["For Films or Series?"] || 'N/A'}</td>
-                  <td className="p-4 font-bold text-accent">{opp.votes || 0}</td>
-                  <td className="p-4 opacity-80 text-sm">{opp["Next Deadline"] || 'N/A'}</td>
-                  <td className="p-4 flex justify-end gap-2 items-center">
-                    {opp.status === 'pending' && (
-                      <button onClick={async () => {
-                        if (!confirm('Approve this submission and publish to the live site?')) return;
-                        const updated = await updateOpportunity(opp.id, { status: 'approved' });
-                        setData(data.map(o => o.id === opp.id ? updated : o));
-                        router.refresh();
-                      }} className="px-3 py-1.5 bg-green-500/20 text-green-700 hover:bg-green-500/30 rounded-lg transition-colors font-medium text-sm flex items-center gap-2 mr-2 border border-green-500/20">
-                        <CheckCircle2 size={16} />
-                        Approve
-                      </button>
-                    )}
-                    <button onClick={() => handleEdit(opp)} className="p-2 text-[color:var(--color-primary-text)] hover:bg-primary/10 rounded-lg transition-colors" title="Edit">
-                      <Edit2 size={18} />
-                    </button>
-                    <button onClick={() => handleDelete(opp.id)} className="p-2 text-red-500 hover:bg-red-500/10 rounded-lg transition-colors" title="Delete">
-                      <Trash2 size={18} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {data.filter(opp => (activeTab === 'approved' ? opp.status !== 'pending' : opp.status === 'pending')).length === 0 && (
-            <div className="p-8 text-center opacity-50">No {activeTab} entries found.</div>
-          )}
-        </div>
+      {/* Opportunities (live, review and archive tabs) */}
+      {(activeTab === 'approved' || activeTab === 'pending' || activeTab === 'archive') && (
+        <OpportunityReview
+          key={activeTab}
+          rows={oppsFor(activeTab)}
+          onChange={updated => { setData(data.map(o => o.id === updated.id ? updated : o)); router.refresh(); }}
+          onEdit={handleEdit}
+          onDelete={handleDelete}
+        />
       )}
 
       {/* Industry Directory table */}

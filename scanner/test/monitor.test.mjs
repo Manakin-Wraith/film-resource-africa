@@ -169,11 +169,31 @@ test('I2 locked + not-an-opportunity: kept, bumped, no flag', async () => {
   assert.ok(r.patch.next_check_at);
 });
 
-test('I2 locked + passed deadline (close): flagged only, no field overwrites', async () => {
+test('locked row whose own deadline has not passed: a past date on the page only flags', async () => {
   const r = await processOpportunity(baseOpp({ review_locked_at: LOCK, content_hash: 'old' }), { fetchPage: fetchOk('Deadline: 10 November 2026'), now: NOW });
   assert.equal(r.outcome, 'flagged');
   for (const k of FIELD_KEYS) assert.equal(r.patch[k], undefined, k);
   assert.equal(r.patch.health, 'needs_review');
+});
+
+const lapsed = (o = {}) => baseOpp({ review_locked_at: LOCK, deadline_date: '2026-11-20', 'Next Deadline': '20 November 2026', content_hash: 'old', ...o });
+const assertClosedOnly = (r) => {
+  assert.equal(r.outcome, 'closed');
+  assert.equal(r.patch.status, 'closed');
+  assert.equal(r.patch.deadline_date, undefined);
+  assert.equal(r.patch['Next Deadline'], undefined);
+  assert.equal(r.patch.cycle_history.at(-1).source, 'closed');
+};
+
+test('locked row whose own deadline has passed is closed, without rewriting its fields (page changed)', async () => {
+  assertClosedOnly(await processOpportunity(lapsed(), { fetchPage: fetchOk('Deadline: 20 November 2026'), now: NOW }));
+  assertClosedOnly(await processOpportunity(lapsed(), { fetchPage: fetchOk('x'), now: NOW }));
+});
+
+test('locked row past its deadline but the page shows a new future one: flagged for a human', async () => {
+  const r = await processOpportunity(lapsed(), { fetchPage: fetchOk('Deadline: 20 January 2027'), now: NOW });
+  assert.equal(r.outcome, 'flagged');
+  for (const k of FIELD_KEYS) assert.equal(r.patch[k], undefined, k);
 });
 
 test('I2 locked + reopen: flagged only, no field overwrites', async () => {
@@ -209,7 +229,7 @@ test('I3 unchanged page but stored deadline already passed: closed with cycle', 
   assert.equal(r.patch.cycle_history.at(-1).source, 'closed');
 });
 
-test('I3 unchanged + passed deadline: already closed stays; TBC deadline stays; locked is flagged only', async () => {
+test('I3 unchanged + passed deadline: already closed stays; TBC deadline stays; locked closes too', async () => {
   const opp = baseOpp({ deadline_date: '2026-11-20', 'Next Deadline': '20 November 2026' });
   const h = (await processOpportunity(opp, { fetchPage: fetchOk('x'), now: NOW })).patch.content_hash;
   const closed = await processOpportunity({ ...opp, status: 'closed', content_hash: h }, { fetchPage: fetchOk('x'), now: NOW });
@@ -217,8 +237,7 @@ test('I3 unchanged + passed deadline: already closed stays; TBC deadline stays; 
   const tbc = await processOpportunity({ ...opp, 'Next Deadline': 'TBC', content_hash: h }, { fetchPage: fetchOk('x'), now: NOW });
   assert.equal(tbc.patch.status, undefined);
   const locked = await processOpportunity({ ...opp, review_locked_at: LOCK, content_hash: h }, { fetchPage: fetchOk('x'), now: NOW });
-  assert.equal(locked.outcome, 'flagged');
-  for (const k of FIELD_KEYS) assert.equal(locked.patch[k], undefined, k);
+  assertClosedOnly(locked);
 });
 
 test('M1 changed page keeps non-transient review reasons; clears transient ones', async () => {

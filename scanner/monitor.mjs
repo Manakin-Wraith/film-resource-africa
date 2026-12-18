@@ -187,14 +187,17 @@ export async function processOpportunity(opp, { fetchPage, now = new Date(), ext
     },
   });
 
+  // The row's own deadline has passed (for a locked row, a date a human confirmed).
+  const isClosedState = opp.status === 'closed' || opp.status === 'expired';
+  const lapsed = !isClosedState && isRealDl(opp['Next Deadline']) && !!opp.deadline_date && opp.deadline_date < now.toISOString().slice(0, 10);
+  // Closing changes only status and history, so it is safe on a locked row too.
+  const closeLapsed = () => ({ status: 'closed', cycle_history: addCycle(opp.cycle_history, opp.deadline_date, 'closed', now) });
+
   // Unchanged page: cheap freshness bump. A connectivity flag is now stale; other flags stay.
-  // The stored deadline may still have passed since the last read: close the row (flag if locked).
+  // The stored deadline may still have passed since the last read: close the row.
   if (opp.content_hash && hash === opp.content_hash) {
-    const isClosedState = opp.status === 'closed' || opp.status === 'expired';
-    const passed = !isClosedState && isRealDl(opp['Next Deadline']) && opp.deadline_date && opp.deadline_date < now.toISOString().slice(0, 10);
-    if (passed) {
-      if (locked) return lockedFlag('close');
-      return finish({ status: 'closed', cycle_history: addCycle(opp.cycle_history, opp.deadline_date, 'closed', now), ...(opp.review_reason && TRANSIENT_REASON.test(opp.review_reason) ? { review_reason: null } : {}) }, 'closed', { content_hash: hash });
+    if (lapsed) {
+      return finish({ ...closeLapsed(), ...(opp.review_reason && TRANSIENT_REASON.test(opp.review_reason) ? { review_reason: null } : {}) }, 'closed', { content_hash: hash });
     }
     const clear = !locked && opp.review_reason && TRANSIENT_REASON.test(opp.review_reason);
     return finish(clear ? { review_reason: null } : {}, 'unchanged', { content_hash: hash });
@@ -210,7 +213,9 @@ export async function processOpportunity(opp, { fetchPage, now = new Date(), ext
   const d = decide(opp, fields || {}, now);
 
   if (locked) {
-    // Human-keep lock: never overwrite fields. A material change only raises a flag.
+    // Human-keep lock: never overwrite fields. A material change only raises a flag, but a row past its
+    // own deadline is closed unless the page shows a new date ('shift') for a human to look at.
+    if (lapsed && d.kind !== 'shift') return finish(closeLapsed(), 'closed', { content_hash: hash });
     if (d.kind === 'none') return finish({}, 'unchanged', { content_hash: hash });
     return lockedFlag(d.kind);
   }
