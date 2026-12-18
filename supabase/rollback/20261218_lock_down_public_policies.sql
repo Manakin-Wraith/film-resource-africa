@@ -1,0 +1,20 @@
+-- Restores the policies exactly as they were before the 20261218 lock-down (reopens the holes).
+begin;
+create policy "Allow authenticated insert on news" on public.news for insert to public with check (true);
+create policy "Allow public read on news" on public.news for select to public using (true);
+create policy "Allow admin all" on public.contacts for all to public using (auth.role() = 'authenticated');
+create policy "Allow public insert" on public.contacts for insert to public with check (true);
+create policy "Allow public inserts on contacts" on public.contacts for insert to anon with check (true);
+create policy "Allow admin to view" on public.newsletter_subscriptions for select to authenticated using (true);
+create policy "Allow public signup" on public.newsletter_subscriptions for insert to public with check (true);
+create policy "Anyone can submit a listing" on public.call_sheet_listings for insert to public with check (true);
+create policy "Service role full access on tweet_log" on public.tweet_log for all to public using (true) with check (true);
+create policy "Anyone can insert sponsored clicks" on public.sponsored_clicks for insert to public with check (true);
+create policy "Service role can read sponsored clicks" on public.sponsored_clicks for select to public using (true);
+create policy "Anyone can insert sponsored impressions" on public.sponsored_impressions for insert to public with check (true);
+create policy "Service role can read sponsored impressions" on public.sponsored_impressions for select to public using (true);
+create policy "Anyone can upload directory logos" on storage.objects for insert to public with check (bucket_id = 'directory-logos');
+alter policy "Public can read opportunities" on public.opportunities using (true);
+grant execute on function public.archive_closed_opportunities() to public, anon, authenticated;
+grant execute on function public.redeem_afx_invite() to public, anon;
+commit;
