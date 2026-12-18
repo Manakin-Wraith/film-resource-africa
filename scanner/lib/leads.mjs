@@ -2,6 +2,7 @@
 // links one hop to the official page, which then goes through the normal screening.
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { BlockList } from 'node:net';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { extractDomain, isExcludedDomain, isNonCanonicalSource } from './extract.mjs';
 
 // ─── Search query templates ──────────────────────────────────────────────────
@@ -58,15 +59,31 @@ const BLOCKED = new BlockList();
 for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]]) BLOCKED.addSubnet(net, bits, 'ipv4');
 for (const [net, bits] of [['::', 127], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) BLOCKED.addSubnet(net, bits, 'ipv6');
 
+const isBlocked = (a) => BLOCKED.check(a.address, a.family === 6 ? 'ipv6' : 'ipv4');
+
+// The connection's own DNS lookup: the address that is checked is the address that is used.
+const guardedAgent = (lookup) => new Agent({
+  connect: {
+    lookup(hostname, options, done) {
+      lookup(hostname, { all: true }).then((addresses) => {
+        if (addresses.some(isBlocked)) return done(new Error('blocked address'));
+        if (options.all) return done(null, addresses);
+        done(null, addresses[0].address, addresses[0].family);
+      }, done);
+    },
+  },
+});
+let defaultAgent;
+
 // fetch() for URLs that came from third-party pages: every hop, including redirects, must be a public host
-// that resolves only to public addresses. (The address is checked just before connecting, not pinned.)
-export async function safeFetch(url, init = {}, { fetchImpl = fetch, lookup = dnsLookup, maxHops = 4 } = {}) {
+// that resolves only to public addresses.
+export async function safeFetch(url, init = {}, { fetchImpl, lookup = dnsLookup, maxHops = 4 } = {}) {
+  const dispatcher = fetchImpl ? undefined : lookup === dnsLookup ? (defaultAgent ??= guardedAgent(dnsLookup)) : guardedAgent(lookup);
   let next = url;
   for (let hop = 0; hop <= maxHops; hop++) {
     if (!isPublicHttpUrl(next)) throw new Error('blocked address');
-    const addresses = await lookup(new URL(next).hostname, { all: true });
-    if (addresses.some(a => BLOCKED.check(a.address, a.family === 6 ? 'ipv6' : 'ipv4'))) throw new Error('blocked address');
-    const res = await fetchImpl(next, { ...init, redirect: 'manual' });
+    if ((await lookup(new URL(next).hostname, { all: true })).some(isBlocked)) throw new Error('blocked address');
+    const res = await (fetchImpl || undiciFetch)(next, { ...init, redirect: 'manual', ...(dispatcher ? { dispatcher } : {}) });
     const location = res.status >= 300 && res.status < 400 && res.headers.get('location');
     if (!location) return res;
     next = new URL(location, next).href;

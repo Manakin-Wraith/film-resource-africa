@@ -307,7 +307,7 @@ export async function collectWebSearch(queries, { apiKey, isRelevant, counts, fe
 // ─── Source: news feeds (leads only) ─────────────────────────────────────────
 // A feed item is news about a call, never the call page, so it is only used to find the official link.
 
-export async function collectFeedLeads(feeds, { isRelevant, fetchImpl = nativeFetch, lookup }) {
+export async function collectFeedLeads(feeds, { isRelevant, fetchImpl, lookup }) {
   const urls = [], skipped = [];
   for (const feed of feeds.filter(f => f.status === 'active' && f.url)) {
     try {
