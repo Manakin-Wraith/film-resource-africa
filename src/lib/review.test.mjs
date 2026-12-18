@@ -1,7 +1,7 @@
 // node --test src/lib/review.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewTab, approvalProblems, approvalPatch, rejectionPatch } from './review.ts';
+import { reviewTab, approvalProblems, approvalPatch, rejectionPatch, publicFields, suggestedDate } from './review.ts';
 
 const NOW = new Date('2026-12-18T10:00:00Z');
 const row = (o = {}) => ({
@@ -72,4 +72,17 @@ test('rejecting keeps the row, records why, and takes it off the site', () => {
   assert.equal(p.review_locked_at, NOW.toISOString());
   assert.equal(rejectionPatch('', NOW).review_reason, 'rejected 2026-12-18');
   assert.ok(rejectionPatch('x'.repeat(500), NOW).review_reason.length <= 160);
+});
+
+test('public submissions cannot set review or proof fields', () => {
+  const clean = publicFields({ title: 'x', 'Apply:': 'https://x.example', verification: {}, review_locked_at: 'now', review_reason: 'r', health: 'ok', id: 3 });
+  assert.deepEqual(clean, { title: 'x', 'Apply:': 'https://x.example' });
+});
+
+test('a proven future deadline fills an empty date, and nothing else', () => {
+  const proof = (date) => ({ deadline: { date, quote: 'q', matches: null } });
+  assert.equal(suggestedDate({ deadline_date: null, verification: proof('2027-03-15') }, NOW), '2027-03-15');
+  assert.equal(suggestedDate({ deadline_date: '2027-01-01', verification: proof('2027-03-15') }, NOW), '2027-01-01');
+  assert.equal(suggestedDate({ deadline_date: null, verification: proof('2026-03-01') }, NOW), '');
+  assert.equal(suggestedDate({}, NOW), '');
 });

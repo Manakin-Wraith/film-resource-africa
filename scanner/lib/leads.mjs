@@ -15,8 +15,8 @@ export function expandQuery(q, now = new Date()) {
 
 // ─── HTML / feed text ────────────────────────────────────────────────────────
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', mdash: '—', ndash: '–', hellip: '…' };
-const decode = (s) => String(s ?? '').replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => {
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', mdash: '—', middot: '·', ndash: '–', hellip: '…' };
+export const decode = (s) => String(s ?? '').replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => {
   if (e[0] !== '#') return ENTITIES[e.toLowerCase()] ?? m;
   const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
   return n <= 0x10ffff ? String.fromCodePoint(n) : m;

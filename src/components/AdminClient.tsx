@@ -446,6 +446,7 @@ export default function AdminClient({ initialData, callSheetData = [], directory
         <OpportunityReview
           key={activeTab}
           rows={oppsFor(activeTab)}
+          allRows={data}
           onChange={updated => { setData(data.map(o => o.id === updated.id ? updated : o)); router.refresh(); }}
           onEdit={handleEdit}
           onDelete={handleDelete}

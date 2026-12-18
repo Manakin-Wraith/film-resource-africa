@@ -75,6 +75,17 @@ export async function hasRegistryColumns(db) {
   }
 }
 
+// True once the verification migration has been applied.
+export async function hasVerificationColumn(db) {
+  try {
+    await db.get('opportunities', 'select=verification&limit=1');
+    return true;
+  } catch (err) {
+    if (/ 400 /.test(err.message) && /verification/.test(err.message)) return false;
+    throw err;
+  }
+}
+
 export async function recordRun(db, { job, startedAt, finishedAt, ok, counts, skippedSources }) {
   await db.insert('scanner_runs', {
     job,

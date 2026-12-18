@@ -2,18 +2,20 @@
 
 import { useState } from 'react';
 import { approveOpportunity, rejectOpportunity, type Opportunity } from '@/app/actions';
-import { applyHref, approvalProblems, DESTINATIONS, reviewTab } from '@/lib/review';
+import { applyHref, approvalProblems, DESTINATIONS, reviewTab, suggestedDate, VERDICTS } from '@/lib/review';
 import { safeHttpUrl } from '@/lib/afx/links';
 import { Edit2, Trash2 } from 'lucide-react';
 
 type Props = {
   rows: Opportunity[];
+  /** Every listing, to name possible duplicates. */
+  allRows: Opportunity[];
   onChange: (row: Opportunity) => void;
   onEdit: (row: Opportunity) => void;
   onDelete: (id: number) => void;
 };
 
-export default function OpportunityReview({ rows, ...handlers }: Props) {
+export default function OpportunityReview({ rows, allRows, ...handlers }: Props) {
   const [openId, setOpenId] = useState<number | null>(null);
   if (rows.length === 0) return <div className="glass-card rounded-2xl p-8 text-center opacity-50">Nothing here.</div>;
   return (
@@ -26,6 +28,7 @@ export default function OpportunityReview({ rows, ...handlers }: Props) {
               <p className="text-sm opacity-60">
                 {reviewTab(row.status) !== 'live' && `${row.status} · `}
                 {row['Next Deadline'] || 'no deadline'}
+                {reviewTab(row.status) === 'review' && row.verification && ` · ${VERDICTS[row.verification.eligibility.verdict]}`}
               </p>
               {row.review_reason && <p className="text-sm text-amber-700">{row.review_reason}</p>}
             </div>
@@ -40,16 +43,16 @@ export default function OpportunityReview({ rows, ...handlers }: Props) {
               <Trash2 size={18} />
             </button>
           </div>
-          {openId === row.id && <Decision row={row} onDone={updated => { handlers.onChange(updated); setOpenId(null); }} />}
+          {openId === row.id && <Decision row={row} allRows={allRows} onDone={updated => { handlers.onChange(updated); setOpenId(null); }} />}
         </li>
       ))}
     </ul>
   );
 }
 
-function Decision({ row, onDone }: { row: Opportunity; onDone: (row: Opportunity) => void }) {
+function Decision({ row, allRows, onDone }: { row: Opportunity; allRows: Opportunity[]; onDone: (row: Opportunity) => void }) {
   const [destination, setDestination] = useState<string>(row.directory_destination || '');
-  const [date, setDate] = useState(row.deadline_date || '');
+  const [date, setDate] = useState(() => suggestedDate(row, new Date()));
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +95,7 @@ function Decision({ row, onDone }: { row: Opportunity; onDone: (row: Opportunity
         // eslint-disable-next-line @next/next/no-img-element
         ? <img src={image} alt="Page preview image" className="max-h-40 rounded-lg border border-line" />
         : <p className="text-sm opacity-60">No image.</p>}
+      <Proof row={row} allRows={allRows} chosenDate={date} />
       <dl className="grid grid-cols-1 md:grid-cols-[10rem_1fr] gap-x-4 gap-y-1 text-sm">
         {evidence.map(([label, value]) => (
           <div key={label} className="contents">
@@ -132,6 +136,35 @@ function Decision({ row, onDone }: { row: Opportunity; onDone: (row: Opportunity
         )}
       </div>
       {error && <p className="text-sm text-red-700">{error}</p>}
+    </div>
+  );
+}
+
+function Proof({ row, allRows, chosenDate }: { row: Opportunity; allRows: Opportunity[]; chosenDate: string }) {
+  const proof = row.verification;
+  if (!proof) return <p className="text-sm opacity-60">Not checked automatically yet.</p>;
+  const { page, eligibility, deadline, duplicates } = proof;
+  const quote = (text: string | null) => text ? <blockquote className="border-l-2 border-line-mid pl-3 italic">“{text}”</blockquote> : null;
+  const warn = 'text-amber-700 font-medium';
+  const href = safeHttpUrl(page.url ?? undefined);
+  return (
+    <div className="text-sm space-y-2 border border-line rounded-lg p-3 bg-background">
+      <p className="opacity-60">Checked automatically on {proof.checked_at.slice(0, 10)}</p>
+      <p className={page.official ? '' : warn}>
+        {page.official ? 'Official page read' : page.status && page.status < 300 ? 'This may be an article or social post, not the official page' : `Could not read the page${page.status ? ` (HTTP ${page.status})` : ''}`}
+        {href && <> · <a href={href} target="_blank" rel="noopener noreferrer" className="underline break-all">{href}</a></>}
+      </p>
+      <p className={eligibility.verdict === 'africa' || eligibility.verdict === 'worldwide' ? 'font-medium' : warn}>{VERDICTS[eligibility.verdict]}</p>
+      {quote(eligibility.quote)}
+      <p className={deadline.date && deadline.date === chosenDate ? 'font-medium' : warn}>
+        {!deadline.date ? 'Deadline: not found on the page, check it yourself'
+          : deadline.date === chosenDate ? `Deadline ${deadline.date} matches the page`
+          : `The page says ${deadline.date}, which differs from the date below`}
+      </p>
+      {quote(deadline.quote)}
+      {duplicates.length > 0 && (
+        <p className={warn}>Possible duplicate of: {duplicates.map(id => allRows.find(o => o.id === id)?.title ?? `listing ${id}`).join('; ')}</p>
+      )}
     </div>
   );
 }
