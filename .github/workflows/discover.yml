@@ -1,6 +1,6 @@
 name: FRA Opportunity Discovery
 
-# Opportunity discovery (Brave web search, org pages; Gmail parked; RSS stays on the news path) via scanner/discover.mjs.
+# Opportunity discovery (Brave web search, org pages, news feeds as leads; Gmail parked) via scanner/discover.mjs.
 # Replaces the opportunity half of daily-scan.yml. Same cadence (8am / 8pm SAST);
 # the news path in daily-scan.yml is offset by 30 minutes so the two never start together.
 

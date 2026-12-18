@@ -234,7 +234,7 @@ export function classifyCandidate(candidate, { config, now = new Date() } = {}) 
   try { excluded = isExcludedDomain(url); } catch { /* exclude list not loaded */ }
   if (excluded) return rejected('excluded_domain');
   // News-article URL shapes are only a signal for web-search leads; org pages are judged on content.
-  if (source === 'Web Search' && isNewsArticleUrl(url)) return rejected('news_article_url');
+  if ((source === 'Web Search' || source === 'Followed link') && isNewsArticleUrl(url)) return rejected('news_article_url');
   if (isJunkTitle(title)) return rejected('junk_title');
   if (NON_FILM_TITLE.test(title)) return rejected('non_film_call');
   if (!isOrgPage && isRoundup({ title, url }, rules.roundup)) return rejected('roundup_page');
