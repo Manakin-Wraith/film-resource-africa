@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { buildWelcomeEmailHtml } from '@/lib/welcomeEmail';
 import { getSessionUser } from '@/lib/supabase/server';
 import { getAdminUser, requireAdmin } from '@/lib/admin';
+import { approvalPatch, approvalProblems, rejectionPatch, type ReviewChoice } from '@/lib/review';
 import type { Country } from '@/lib/countries';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -60,7 +61,7 @@ export interface Opportunity {
   "CALENDAR REMINDER:": string;
   logo?: string;
   og_image_url?: string;
-  status?: 'approved' | 'pending';
+  status?: 'approved' | 'pending' | 'unverified' | 'needs_enrichment' | 'rejected' | 'closed' | 'expired';
   created_at?: string;
   votes: number;
   category?: string;
@@ -69,6 +70,9 @@ export interface Opportunity {
   updated_at?: string;
   last_verified_at?: string;
   review_reason?: string;
+  review_locked_at?: string;
+  africa_relevance?: string;
+  health?: string;
   geo_scope?: 'country_specific' | 'pan_african' | 'international';
   country_id?: string;
   country_iso?: string;
@@ -919,6 +923,27 @@ export async function updateOpportunity(id: number, updatedFields: Partial<Oppor
     .select()
     .single();
     
+  if (error) throw new Error(error.message);
+  return data as Opportunity;
+}
+
+export async function approveOpportunity(id: number, choice: ReviewChoice) {
+  await requireAdmin();
+  // Validate against the stored row, not what the browser sent: this is a public endpoint.
+  const { data: row, error: readError } = await supabase.from('opportunities').select('*').eq('id', id).single();
+  if (readError) throw new Error(readError.message);
+  const now = new Date();
+  const problems = approvalProblems(row, choice, now);
+  if (problems.length) throw new Error(problems.join(' '));
+  const { data, error } = await supabase.from('opportunities').update(approvalPatch(row, choice, now)).eq('id', id).select().single();
+  if (error) throw new Error(error.message);
+  return data as Opportunity;
+}
+
+/** Takes a row off the site but keeps it, so discovery does not find and add it again. */
+export async function rejectOpportunity(id: number, reason: string) {
+  await requireAdmin();
+  const { data, error } = await supabase.from('opportunities').update(rejectionPatch(reason, new Date())).eq('id', id).select().single();
   if (error) throw new Error(error.message);
   return data as Opportunity;
 }
