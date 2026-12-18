@@ -1,4 +1,5 @@
-import { generateUniqueSummary, verifyAndFixSummary } from './summary_utils.mjs';
+import { verifyAndFixSummary } from './summary_utils.mjs';
+import { buildPendingNewsItem, decodeEntities } from './scanner/lib/newsitem.mjs';
 import { expandQuery } from './scanner/lib/leads.mjs';
 
 // Guard: runs before any env, network or DB work. Opportunity rows are owned by scanner/discover.mjs
@@ -22,9 +23,10 @@ import { expandQuery } from './scanner/lib/leads.mjs';
  *
  * After scanning and inserting, the --enrich flag runs a post-insert
  * enrichment pass using Playwright (headless Chromium) to:
- *   - Scrape full article content from JS-rendered sites (e.g. African Film Press)
- *   - Fill in thin news summaries with multi-paragraph body text
  *   - Populate opportunity fields (deadline, eligibility, format, cost) from source pages
+ *
+ * News is stored as headline, image and source link only (no source text). The 120-250 word
+ * write-up is done by hand before publishing, so --enrich does nothing with --news-only.
  *
  * Deduplicates against existing opportunities in Supabase.
  * Inserts new finds as `pending` for admin review.
@@ -70,63 +72,6 @@ try {
 } catch { READABILITY_JS_PATH = null; }
 
 // Domains that gate full text behind a paywall — when extraction is thin on these, we retry
-// via the Wayback Machine, which usually has the full pre-paywall snapshot.
-const PAYWALL_DOMAINS = new Set([
-  'deadline.com', 'variety.com', 'thewrap.com', 'hollywoodreporter.com',
-  'ft.com', 'wsj.com', 'nytimes.com', 'thetimes.co.uk', 'telegraph.co.uk',
-  'thebritishblacklist.co.uk', 'indiewire.com', 'sinemafocus.com',
-]);
-
-// ─── Truncation detection ───────────────────────────────────────────────────
-// Returns true if `content` looks like a paywall-truncated / RSS-teaser body.
-// Used to (a) flag rows is_truncated=true so public reads filter them out, and
-// (b) keep them eligible for re-enrichment until they're recovered.
-//
-// Signals (any one trips the flag):
-//   1. Body ends mid-sentence (last non-ws char isn't terminal punctuation).
-//   2. Body ends with RSS ellipsis marker "[…]" or "[...]".
-//   3. Last non-empty line is a known paywall stub (Advertisement, Subscribe,
-//      "To continue reading", "Sign in", "Source: ...", etc.).
-//   4. Length is below the paywall threshold AND the source is a known paywall
-//      domain (Deadline, Variety, WSJ, NYT, etc.).
-function isTruncatedContent(content, url) {
-  if (!content || typeof content !== 'string') return true;
-  const text = content.trim();
-  if (text.length < 200) return true;                              // any tiny body is suspect
-
-  // 2. RSS ellipsis marker
-  if (/\[(?:\u2026|\.\.\.)]\s*$/.test(text)) return true;
-  if (/(?:\u2026|\.\.\.)\s*$/.test(text) && text.length < 1200) return true;
-
-  // 3. Paywall stub on the last non-empty line
-  const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
-  const lastLine = lines[lines.length - 1] || '';
-  const stubRe = /^(advertisement|subscribe(?:rs only| to .+)?|sign in( to .+)?|read more|continue reading|to continue reading.*|source\s*:.*|follow us.*|share this.*)\.?$/i;
-  if (stubRe.test(lastLine)) return true;
-
-  // 4. Paywall-domain length floor (cheap pre-check)
-  let domain = '';
-  try { domain = (new URL(url).hostname || '').replace(/^www\./, ''); } catch { /* ignore */ }
-  const isPaywall = domain && PAYWALL_DOMAINS.has(domain);
-  if (isPaywall && text.length < 1200) return true;
-
-  // 1. Mid-sentence ending — *always* fatal. A legitimately complete article never ends
-  // with a bare letter, digit, or comma; it ends with terminal punctuation, a closing
-  // quote, a closing bracket, or an ellipsis. This is the strongest single signal — the
-  // Deadline `…Disney+ to` failure was a 1534-char body that slipped past an earlier
-  // length-gated version of this rule.
-  // Trailing markdown emphasis (*italic.* / _foo._) is not a truncation signal —
-  // check the punctuation inside it.
-  // Greedily strip any trailing whitespace and markdown emphasis markers in one pass.
-  // Handles patterns like "...**\n\n**" (copyright footers) that otherwise look mid-sentence.
-  const trimmed = text.replace(/[\s*_]+$/, '');
-  const lastChar = trimmed.slice(-1);
-  const terminal = /[.!?\u2026)\]"'\u201d\u2019\u00bb\u300d\u300f>;]/;   // . ! ? … ) ] " ' ” ’ » 」 』
-  if (!terminal.test(lastChar)) return true;
-
-  return false;
-}
-
 // ─── Config ──────────────────────────────────────────────────────────────────
 
 // Load env: use .env.local if present (local dev), otherwise fall back to process.env (CI)
@@ -235,33 +180,6 @@ async function fetchOgImageForUrl(url) {
 
 // ─── HTML entity decoder ────────────────────────────────────────────────────
 
-function decodeEntities(str) {
-  if (!str) return str;
-  return str
-    // Pass 1: decode &amp; first so double-encoded entities (&amp;#8217;) become &#8217;
-    .replace(/&amp;/g, '&')
-    // Pass 2: numeric entities (decimal + hex)
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCharCode(parseInt(n, 16)))
-    // Pass 3: named entities
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&rsquo;/g, "\u2019")
-    .replace(/&lsquo;/g, "\u2018")
-    .replace(/&rdquo;/g, "\u201D")
-    .replace(/&ldquo;/g, "\u201C")
-    .replace(/&mdash;/g, "\u2014")
-    .replace(/&ndash;/g, "\u2013")
-    .replace(/&hellip;/g, "\u2026")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&trade;/g, "\u2122")
-    .replace(/&copy;/g, "\u00A9")
-    .replace(/&reg;/g, "\u00AE")
-    .replace(/&eacute;/g, "\u00E9")
-    .replace(/&egrave;/g, "\u00E8");
-}
 
 // ─── Gmail body helpers ──────────────────────────────────────────────────────
 
@@ -1110,132 +1028,6 @@ async function flagExpiredPendingOpps() {
 // Extract article body + lead image from a fully-rendered Playwright page.
 // Prefers @mozilla/readability (injected as a page global via addScriptTag) and falls back
 // to a hand-rolled DOM walker. Returns { articleContent, imageUrl }.
-async function extractArticle(page) {
-  if (READABILITY_JS_PATH) {
-    try { await page.addScriptTag({ path: READABILITY_JS_PATH }); } catch { /* fall back to walker */ }
-  }
-  return page.evaluate(() => {
-    // ── Clean text extractor (no markdown links/images) ──
-    function toPlainText(el) {
-      if (!el) return '';
-      let out = '';
-      for (const node of el.childNodes) {
-        if (node.nodeType === 3) { // Text
-          out += node.textContent;
-        } else if (node.nodeType === 1) { // Element
-          const tag = node.tagName.toLowerCase();
-          if (['nav', 'footer', 'aside', 'script', 'style', 'form', 'button', 'noscript', 'svg', 'iframe'].includes(tag)) continue;
-          const cls = (node.className || '').toString().toLowerCase();
-          if (/\b(nav|menu|sidebar|footer|widget|cookie|banner|social|share|comment|signup|subscribe|ad-|advert)\b/.test(cls)) continue;
-
-          const content = toPlainText(node).trim();
-          if (!content && tag !== 'br') continue;
-
-          switch (tag) {
-            case 'p': out += `\n\n${content}\n\n`; break;
-            case 'h1': case 'h2': case 'h3': case 'h4': case 'h5': out += `\n\n${content}\n\n`; break;
-            case 'strong': case 'b': out += `**${content}**`; break;
-            case 'em': case 'i': out += `*${content}*`; break;
-            case 'a': out += content; break; // Just the link text, no URL
-            case 'ul': case 'ol': out += `\n${content}\n`; break;
-            case 'li': out += `\n- ${content}`; break;
-            case 'blockquote': out += `\n\n> ${content.replace(/\n/g, '\n> ')}\n\n`; break;
-            case 'img': break;
-            case 'br': out += '\n'; break;
-            case 'hr': out += '\n\n---\n\n'; break;
-            case 'figure': case 'figcaption': break;
-            case 'div': case 'section': case 'article': out += `\n${content}\n`; break;
-            default: out += content;
-          }
-        }
-      }
-      return out.replace(/\n{3,}/g, '\n\n').trim();
-    }
-
-    // ── Quality check: reject content that's mostly short lines (nav menus) ──
-    function isQualityContent(text) {
-      const lines = text.split('\n').filter(l => l.trim().length > 0);
-      if (lines.length < 2) return false;
-      const longLines = lines.filter(l => l.trim().length > 50);
-      return longLines.length >= Math.max(2, lines.length * 0.3);
-    }
-
-    let articleContent = null;
-
-    // ── Attempt 1: Mozilla Readability on a document clone (best on hostile/cluttered pages) ──
-    try {
-      if (typeof Readability === 'function') {
-        const parsed = new Readability(document.cloneNode(true)).parse();
-        if (parsed && parsed.content) {
-          const holder = document.createElement('div');
-          holder.innerHTML = parsed.content;
-          const text = toPlainText(holder);
-          if (isQualityContent(text)) articleContent = text;
-        }
-      }
-    } catch { /* fall through to legacy selectors */ }
-
-    // ── Attempt 2: legacy article-container selectors ──
-    if (!articleContent) {
-      const selectors = [
-        '[class*="article-body"]', '[class*="entry-content"]',
-        '[class*="post-content"]', '[class*="article-content"]',
-        '.td-post-content', '.post-text', '.article-text',
-        'article', 'main article'
-      ];
-      for (const sel of selectors) {
-        const el = document.querySelector(sel);
-        if (el) {
-          const text = toPlainText(el);
-          if (isQualityContent(text)) { articleContent = text; break; }
-        }
-      }
-    }
-
-    if (!articleContent) {
-      const paras = Array.from(document.querySelectorAll('p'))
-        .filter(p => {
-          const text = p.textContent.trim();
-          return text.length > 40 && !/cookie|subscribe|newsletter|sign up|terms|privacy|©|all rights/i.test(text);
-        });
-      if (paras.length >= 2) articleContent = paras.map(p => toPlainText(p)).join('\n\n');
-    }
-
-    if (!articleContent) {
-      const main = document.querySelector('main') || document.querySelector('#content') || document.querySelector('.content');
-      if (main) {
-        const text = toPlainText(main);
-        if (isQualityContent(text)) articleContent = text;
-      }
-    }
-
-    // ── Scrape image ──
-    let imageUrl = null;
-    const ogImage = document.querySelector('meta[property="og:image"]');
-    if (ogImage) imageUrl = ogImage.getAttribute('content');
-    if (!imageUrl) {
-      const twImage = document.querySelector('meta[name="twitter:image"]');
-      if (twImage) imageUrl = twImage.getAttribute('content');
-    }
-    if (!imageUrl) {
-      const articleImgs = document.querySelectorAll('article img, [class*="article"] img, [class*="content"] img, main img');
-      for (const img of articleImgs) {
-        const src = img.src || img.getAttribute('data-src') || '';
-        const w = img.naturalWidth || parseInt(img.getAttribute('width') || '0');
-        if (src && !src.includes('logo') && !src.includes('icon') && !src.includes('avatar') && !src.includes('data:image') && (w === 0 || w >= 200)) {
-          imageUrl = src;
-          break;
-        }
-      }
-    }
-    if (imageUrl && !imageUrl.startsWith('http')) {
-      try { imageUrl = new URL(imageUrl, window.location.origin).href; } catch { imageUrl = null; }
-    }
-
-    return { articleContent, imageUrl };
-  });
-}
-
 async function enrichWithPlaywright(forceVerifyIds = []) {
   let chromium;
   try {
@@ -1264,177 +1056,6 @@ async function enrichWithPlaywright(forceVerifyIds = []) {
       'Cache-Control': 'max-age=0'
     }
   });
-
-  // ── Phase A: Enrich pending/thin news articles ─────────────────────────
-  console.log('\n🎭 Playwright enrichment — pending & thin news articles...');
-  const allNews = await supabaseGet('news', 'select=id,title,content,url,image_url,status,enriched_at,enrich_attempts,is_truncated&order=id.desc&limit=200');
-  // Also fetch ALL truncated articles regardless of age so older rows are never skipped
-  // by the 200-row window. Merge and deduplicate by id.
-  const truncatedNews = await supabaseGet('news', 'select=id,title,content,url,image_url,status,enriched_at,enrich_attempts,is_truncated&is_truncated=eq.true&enrich_attempts=lt.3&order=id.desc');
-  const allNewsMap = new Map(allNews.map(n => [n.id, n]));
-  for (const n of truncatedNews) { if (!allNewsMap.has(n.id)) allNewsMap.set(n.id, n); }
-  const allNewsMerged = [...allNewsMap.values()];
-  // Enrich anything unsealed OR flagged truncated (give truncated rows another chance even
-  // after enriched_at is set, until they're recovered or hit MAX_ENRICH_ATTEMPTS).
-  const thinNews = allNewsMerged.filter(n => n.url && (
-    !n.enriched_at ||
-    n.is_truncated === true
-  ) && (
-    n.status === 'pending' ||
-    n.is_truncated === true ||
-    (n.content || '').length < 150 ||
-    !n.image_url
-  ));
-  console.log(`   ${thinNews.length} articles need enrichment (unenriched/pending/thin/no image)`);
-
-  let newsEnriched = 0;
-  for (const item of thinNews) {
-    let page;
-    try {
-      page = await context.newPage();
-      await page.goto(item.url, { waitUntil: 'commit', timeout: 15000 });
-      await page.waitForTimeout(5000);
-      try { await page.waitForSelector('p', { timeout: 8000 }); } catch { /* ok */ }
-
-      let scraped = await extractArticle(page);
-
-      // Wayback fallback: paywalled domains expose only a preview to anonymous traffic. If
-      // extraction is thin on a known paywall domain, retry against the Internet Archive
-      // snapshot, which usually captured the full pre-paywall article.
-      const _domain = (extractDomain(item.url) || '').replace(/^www\./, '');
-      const _thin = !scraped.articleContent || scraped.articleContent.length < 600;
-      // Also trigger Wayback when the row was already flagged truncated — even if the current
-      // scrape returned substantial text, it may still end mid-sentence and Wayback may have
-      // the full pre-paywall version.
-      if ((_thin || item.is_truncated) && PAYWALL_DOMAINS.has(_domain)) {
-        try {
-          const availRes = await nativeFetch(
-            `https://archive.org/wayback/available?url=${encodeURIComponent(item.url)}`,
-            { signal: AbortSignal.timeout(10000) });
-          const avail = availRes.ok ? await availRes.json() : null;
-          const snap = avail?.archived_snapshots?.closest;
-          if (snap?.available && snap.url) {
-            // Archive pages render slower than origin; wait for DOM, not just commit.
-            await page.goto(snap.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-            await page.waitForTimeout(6000);
-            try { await page.waitForSelector('p', { timeout: 8000 }); } catch { /* ok */ }
-            const archived = await extractArticle(page);
-            if (archived.articleContent && archived.articleContent.length > (scraped.articleContent || '').length) {
-              console.log(`  ↩ [${item.id}] Wayback recovered ${(scraped.articleContent || '').length}→${archived.articleContent.length} chars`);
-              scraped = { articleContent: archived.articleContent, imageUrl: scraped.imageUrl || archived.imageUrl };
-            }
-          }
-        } catch { /* wayback miss — keep original extraction */ }
-      }
-
-      // AMP fallback: many paywall sites (Deadline, Variety, Hollywood Reporter) don't gate
-      // their AMP version. Try the <link rel="amphtml"> URL if extraction is still thin.
-      const _stillThin = !scraped.articleContent || scraped.articleContent.length < 800;
-      if (_stillThin) {
-        try {
-          const ampUrl = await page.evaluate(() => {
-            const l = document.querySelector('link[rel="amphtml"]');
-            return l ? l.getAttribute('href') : null;
-          });
-          if (ampUrl) {
-            await page.goto(ampUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
-            await page.waitForTimeout(3000);
-            try { await page.waitForSelector('p', { timeout: 6000 }); } catch { /* ok */ }
-            const ampScraped = await extractArticle(page);
-            if (ampScraped.articleContent && ampScraped.articleContent.length > (scraped.articleContent || '').length) {
-              console.log(`  ⚡ [${item.id}] AMP recovered ${(scraped.articleContent || '').length}→${ampScraped.articleContent.length} chars`);
-              scraped = { articleContent: ampScraped.articleContent, imageUrl: scraped.imageUrl || ampScraped.imageUrl };
-            }
-          }
-        } catch { /* amp miss — keep what we have */ }
-      }
-
-      const updates = {};
-
-      // Update content if we got something better
-      if (scraped.articleContent) {
-        const cleaned = scraped.articleContent.replace(/\s*(Share|Related|You may also|Read more|Sign up|Subscribe|Newsletter|Cookie|Privacy|©|Follow us)[\s\S]*$/i, '').trim();
-
-        // Priority for 'pending' articles: if we got structured markdown, we want it
-        const isPending = item.status === 'pending';
-        const currentLen = (item.content || '').length;
-        const newLen = cleaned.length;
-
-        // Always accept if new content is significantly longer, or if pending and looks like quality markdown
-        if (newLen > currentLen + 50 || (isPending && newLen > 300 && newLen > currentLen * 0.7)) {
-          updates.content = cleaned;
-          updates.summary = generateUniqueSummary(cleaned, 300);
-        }
-      }
-
-      // Update image if we found one and item doesn't have one
-      if (scraped.imageUrl && !item.image_url) {
-        updates.image_url = scraped.imageUrl;
-      }
-
-      // ── Truncation gate ────────────────────────────────────────────────
-      // Decide is_truncated from the *final* body we'd persist (new content if we accepted
-      // an improvement, otherwise existing body). This is the single source of truth that
-      // public read paths use to keep mid-sentence/paywall-clipped articles off the site.
-      const finalBody = updates.content || item.content || '';
-      const wasTruncated = item.is_truncated === true;
-      const stillTruncated = isTruncatedContent(finalBody, item.url);
-
-      if (Object.keys(updates).length > 0) {
-        updates.enriched_at = new Date().toISOString();
-        updates.is_truncated = stillTruncated;
-        await supabaseUpdate('news', item.id, updates);
-        const parts = [];
-        if (updates.content) parts.push(`content ${(item.content || '').length}→${updates.content.length}`);
-        if (updates.image_url) parts.push('+ image');
-        if (wasTruncated && !stillTruncated) parts.push('✓ recovered');
-        if (stillTruncated) parts.push('⚠ still truncated');
-        console.log(`  ✅ [${item.id}] ${item.title.slice(0, 55)} — ${parts.join(', ')}`);
-        newsEnriched++;
-      } else {
-        // No content improvement this run.
-        // Seal if content is already substantial AND not truncated, OR we've exhausted the
-        // retry budget. Truncated rows stay unsealed (within budget) so a future extractor
-        // or AMP/Wayback hit can still recover them.
-        const MAX_ENRICH_ATTEMPTS = 3;
-        const existingLen = (item.content || '').length;
-        const attempts = (item.enrich_attempts || 0) + 1;
-        const patch = { is_truncated: stillTruncated, enrich_attempts: attempts };
-        if (existingLen >= 800 && !stillTruncated) {
-          patch.enriched_at = new Date().toISOString();
-          await supabaseUpdate('news', item.id, patch);
-          console.log(`  · [${item.id}] ${item.title.slice(0, 55)} — no improvement, sealed (${existingLen} chars)`);
-        } else if (attempts >= MAX_ENRICH_ATTEMPTS) {
-          patch.enriched_at = new Date().toISOString();
-          await supabaseUpdate('news', item.id, patch);
-          console.log(`  · [${item.id}] ${item.title.slice(0, 55)} — no improvement (${existingLen} chars${stillTruncated ? ', truncated' : ''}), sealed after ${attempts} attempts`);
-        } else {
-          await supabaseUpdate('news', item.id, patch);
-          console.log(`  · [${item.id}] ${item.title.slice(0, 55)} — no improvement (${existingLen} chars${stillTruncated ? ', truncated' : ''}), retry ${attempts}/${MAX_ENRICH_ATTEMPTS}`);
-        }
-      }
-    } catch (err) {
-      // Bump enrich_attempts even on throw, so paywall/SPA pages that consistently fail
-      // navigation get sealed after MAX_ENRICH_ATTEMPTS instead of looping every run.
-      const MAX_ENRICH_ATTEMPTS = 3;
-      const attempts = (item.enrich_attempts || 0) + 1;
-      const patch = { enrich_attempts: attempts };
-      if (attempts >= MAX_ENRICH_ATTEMPTS) patch.enriched_at = new Date().toISOString();
-      try { await supabaseUpdate('news', item.id, patch); } catch { /* ignore secondary failure */ }
-      console.log(`  ✗ [${item.id}] ${item.title.slice(0, 40)} — ${err.message.slice(0, 60)} (attempt ${attempts}/${MAX_ENRICH_ATTEMPTS}${attempts >= MAX_ENRICH_ATTEMPTS ? ', sealed' : ''})`);
-    } finally {
-      if (page) await page.close().catch(() => {});
-    }
-  }
-  console.log(`   News enriched: ${newsEnriched} / ${thinNews.length}`);
-
-  // --news-only: stop after news. Opportunity enrichment (Phase B) and re-verification (Phase C)
-  // now belong to scanner/monitor.mjs; running them here would race it on the same rows.
-  if (NEWS_ONLY) {
-    await browser.close();
-    console.log('   🎭 Playwright enrichment complete (news only — opportunity phases skipped).');
-    return;
-  }
 
   // ── Phase B: Enrich opportunity fields ──────────────────────────────────
   console.log('\n🎭 Playwright enrichment — opportunity fields...');
@@ -2032,29 +1653,14 @@ async function main() {
           continue;
         }
       }
-      // Auto-detect trailers/teasers for separate "Now Screening" section
-      const titleLower = item.title.toLowerCase();
-      const isTrailer = /\btrailer\b|\bteaser\b|\bfirst look\b|\bexclusive clip\b|\bsneak peek\b/.test(titleLower);
-      // Auto-detect country from title + description
-      const combinedText = `${item.title} ${item.description || ''}`;
-      const detectedCountry = detectCountry(combinedText);
-      const initialContent = decodeEntities((item.description || '')).replace(/<[^>]+>/g, '').replace(/\s{2,}/g, ' ').trim();
-      const newsItem = {
-        title: decodeEntities(item.title),
-        summary: generateUniqueSummary(initialContent, 300),
-        content: initialContent,
-        category: isTrailer ? 'trailer' : 'industry_news',
-        url: item.link || null,
+      // Headline, image and source link only: the write-up is done by hand before publishing.
+      const detectedCountry = detectCountry(`${item.title} ${item.description || ''}`);
+      const newsItem = buildPendingNewsItem(item, {
         slug,
-        image_url: item.imageUrl || null,
-        published_at: item.pubDate ? new Date(item.pubDate).toISOString() : new Date().toISOString(),
-        status: 'pending',
-        // Pre-flag truncated bodies (RSS teasers, paywall previews) so they're never
-        // visible publicly until Phase-A enrichment recovers a full body.
-        is_truncated: isTruncatedContent(initialContent, item.link),
-      };
+        imageUrl: item.imageUrl || (item.link ? await fetchOgImageForUrl(item.link) : null),
+      });
       if (DRY_RUN) {
-        console.log(`  [DRY] Would insert news: ${item.title.slice(0, 55)}${detectedCountry ? ` (🌍 ${detectedCountry})` : ''}`);
+        console.log(`  [DRY] Would insert news (${newsItem.image_url ? 'image' : 'no image'}, needs write-up): ${newsItem.title.slice(0, 55)}${detectedCountry ? ` (🌍 ${detectedCountry})` : ''}`);
       } else {
         try {
           await supabaseInsert('news', newsItem);
@@ -2241,7 +1847,7 @@ async function main() {
       await flagExpiredPendingOpps();
     }
     // Drain the enrichment backlog every run — even on quiet scans where nothing new was
-    // inserted. Phase A/B/C self-filter by attempt budget and cadence, so running them
+    // inserted. Phase B/C self-filter by attempt budget and cadence, so running them
     // always is cheap and stops thin/truncated/TBC rows from being stranded indefinitely.
     // Previously this was gated on newsInserted>0 || oppsInserted>0 || ENRICH, which left
     // the backlog frozen whenever a scan day found nothing fresh.
@@ -2254,7 +1860,7 @@ async function main() {
         return (n && n.length > 0) || (!NEWS_ONLY && o && o.length > 0);
       } catch { return false; }
     })();
-    if (newsInserted > 0 || oppsInserted > 0 || ENRICH || hasBacklog) {
+    if (!NEWS_ONLY && (newsInserted > 0 || oppsInserted > 0 || ENRICH || hasBacklog)) {
       // Stage 3 — roll-forward triggers: match this run's "now open" signals (opportunity leads
       // + news) to existing closed/expired programmes, and force those into the re-verify batch.
       let forceVerifyIds = [];
@@ -2295,7 +1901,7 @@ async function main() {
   if ((totalNew > 0 || flaggedSection.count > 0) && !DRY_RUN && resendApiKey) {
     console.log('\n📧 Sending admin summary...');
     const emailLines = [];
-    if (newsInserted > 0) emailLines.push(`<p><strong>${newsInserted} new news article${newsInserted > 1 ? 's' : ''}</strong> added as PENDING — <a href="${siteUrl}/admin">review & publish in admin</a>.</p>`);
+    if (newsInserted > 0) emailLines.push(`<p><strong>${newsInserted} new news article${newsInserted > 1 ? 's' : ''}</strong> added as PENDING, each needing a write-up before publishing — <a href="${siteUrl}/admin">open admin</a>.</p>`);
     if (oppsInserted > 0) emailLines.push(`<p><strong>${oppsInserted} new opportunity lead${oppsInserted > 1 ? 's' : ''}</strong> added as PENDING — <a href="${siteUrl}/admin">review in admin</a>.</p>`);
     if (totalNew === 0) emailLines.push('<p style="color:#555;">No new items this run.</p>');
 
