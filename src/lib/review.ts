@@ -76,3 +76,31 @@ export function rejectionPatch(reason: string, now: Date) {
     review_locked_at: now.toISOString(),
   };
 }
+
+export type Verification = {
+  checked_at: string;
+  page: { url: string | null; status: number | null; official: boolean };
+  eligibility: { verdict: 'africa' | 'worldwide' | 'excluded' | 'unknown'; quote: string | null };
+  deadline: { quote: string | null; date: string | null; matches: boolean | null };
+  duplicates: number[];
+};
+
+export const VERDICTS: Record<Verification['eligibility']['verdict'], string> = {
+  africa: 'Africans can apply',
+  worldwide: 'Open worldwide',
+  excluded: 'Looks closed to Africans',
+  unknown: 'Eligibility: needs your check',
+};
+
+export function suggestedDate(row: { deadline_date?: string | null; verification?: { deadline: { date: string | null } } | null }, now: Date): string {
+  if (row.deadline_date) return row.deadline_date;
+  const found = row.verification?.deadline.date;
+  return found && found >= now.toISOString().slice(0, 10) ? found : '';
+}
+
+// Submit forms are public endpoints: a submitter must not set the fields that review and proof rely on.
+export function publicFields<T extends object>(form: T): T {
+  const clean = { ...form } as Record<string, unknown>;
+  for (const key of ['id', 'verification', 'review_locked_at', 'review_reason', 'health']) delete clean[key];
+  return clean as T;
+}

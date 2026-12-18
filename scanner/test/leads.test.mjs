@@ -1,4 +1,5 @@
 import test from 'node:test';
+import http from 'node:http';
 import assert from 'node:assert/strict';
 import { expandQuery, parseFeed, extractOfficialLinks, pageTitle, isPublicHttpUrl, followLeads, safeFetch } from '../lib/leads.mjs';
 import { classifyCandidate } from '../lib/classify.mjs';
@@ -107,4 +108,18 @@ test('safeFetch follows redirects itself and checks every hop', async () => {
   }
   const loop = via({ 'https://a.example/1': reply(302, '/1') });
   await assert.rejects(safeFetch('https://a.example/1', {}, { lookup, fetchImpl: loop.fetchImpl }), /too many redirects/);
+});
+
+test('safeFetch checks the address it connects to, so a changing DNS answer cannot slip through', async () => {
+  let hits = 0;
+  const server = http.createServer((req, res) => { hits++; res.end('secret'); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  // Public on the first answer, private afterwards: what a rebinding attack does.
+  let answers = 0;
+  const lookup = async () => [{ address: answers++ === 0 ? '93.184.216.34' : '127.0.0.1', family: 4 }];
+  try {
+    await assert.rejects(safeFetch(`http://rebind.example:${server.address().port}/`, { signal: AbortSignal.timeout(3000) }, { lookup }),
+      (err) => /blocked address/.test(`${err.message} ${err.cause?.message}`));
+    assert.equal(hits, 0);
+  } finally { server.close(); }
 });

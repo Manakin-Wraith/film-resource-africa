@@ -6,7 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { buildWelcomeEmailHtml } from '@/lib/welcomeEmail';
 import { getSessionUser } from '@/lib/supabase/server';
 import { getAdminUser, requireAdmin } from '@/lib/admin';
-import { approvalPatch, approvalProblems, rejectionPatch, type ReviewChoice } from '@/lib/review';
+import { approvalPatch, approvalProblems, publicFields, rejectionPatch, type ReviewChoice, type Verification } from '@/lib/review';
 import type { Country } from '@/lib/countries';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -71,6 +71,7 @@ export interface Opportunity {
   last_verified_at?: string;
   review_reason?: string;
   review_locked_at?: string;
+  verification?: Verification | null;
   africa_relevance?: string;
   health?: string;
   geo_scope?: 'country_specific' | 'pan_african' | 'international';
@@ -469,7 +470,7 @@ export async function addOpportunity(newOpp: Omit<Opportunity, 'id'>) {
 
 export async function submitPublicOpportunity(newOpp: Omit<Opportunity, 'id' | 'status'>) {
   assertNoInlineImages(newOpp);
-  const targetOpp = { ...newOpp, status: 'pending' as const };
+  const targetOpp = { ...publicFields(newOpp), status: 'pending' as const };
   const { data, error } = await supabase
     .from('opportunities')
     .insert([targetOpp])
@@ -561,7 +562,7 @@ export async function submitMemberOpportunity(
   }
 
   const targetOpp = {
-    ...form,
+    ...publicFields(form),
     member_id: member.id,
     status: 'pending' as const,
     directory_destination,

@@ -14,7 +14,7 @@ import {
 import { hasOpportunitySignal, isJunkTitle } from './dedup.mjs';
 
 // Bump when the rules change: discover only trusts remembered rejections stamped with the current version.
-export const RULES_VERSION = 2;
+export const RULES_VERSION = 3;
 
 // Film / media-creator gate. Overridden by scanner_config.json -> film_media_gate. strong = unambiguous
 // film/audiovisual vocabulary (at least one is REQUIRED); weak = supporting evidence only, never enough alone.
@@ -223,6 +223,37 @@ const NON_FILM_TITLE = /\b(?:visuel|logo|affiche|poster design|b[ée]n[ée]voles
 
 const rejected = (reason, fields = {}) => ({ isOpportunity: false, africa: false, ai: false, focus: null, reason, fields });
 
+// ─── who may apply ───────────────────────────────────────────────────────────
+// Matched on accent-stripped lines. Owner rule: a call that is open worldwide is open to Africans.
+const APPLY_CONTEXT = /\b(?:open|eligib\w+|apply|applies|applications?|applicants?|submi\w+|welcome\w*|accept\w+|enter|residents?|nationals?|citizens?|filmmakers? from|ouvert\w*|candidat\w+|inscri\w+|abert[oa]s?)\b/;
+const WORLDWIDE = /\b(?:worldwide|globally|internationally|(?:all over|around|anywhere in) the world|(?:any|all) (?:nationalit|countr)\w+|international (?:applicants|filmmakers|applications|submissions|entries)|monde entier|toutes (?:les )?nationalites|tous (?:les )?pays|todo o mundo|qualquer nacionalidade)\b/;
+// Words that say who a call is for. A bare "call" or "submissions" next to a place name (a festival's
+// name, a heading) does not.
+const WHO_MAY = /\b(?:open to|eligib\w+|applicants?|residents?|nationals?|citizens?|invited|may apply|can apply|(?:filmmakers?|film-makers?|producers?|directors?|writers?|creators?|artists?|projects?|companies) (?:from|based|living)|for (?:\w+ ){0,2}(?:filmmakers?|producers?|directors?|writers?|creators?|artists?)|(?:filmmakers?|producers?|directors?|writers?|creators?) (?:may|can|are)|ouvert\w* aux?|reserve\w* aux?|destine\w* aux?|candidats? (?:doivent|ressortissants)|abert[oa]s? a)\b/;
+const RESTRICTION = /\b(?:only|must be|restricted to|limited to|exclusively)\b/;
+const WHO = /\b(?:residents?|citizens?|nationals?)\b|(?<![\w-])based (?:in|outside)\b/;
+const SHUT_OUT = /\b(?:except|excluding|not open|not eligible)\b/;
+
+// -> { verdict: 'africa' | 'worldwide' | 'excluded' | 'unknown', quote }. Quotes are never invented.
+export function eligibility(lines) {
+  const found = {};
+  for (const line of lines) {
+    const d = deaccent(line);
+    const africa = africaHits(line).size > 0;
+    const world = WORLDWIDE.test(d) && APPLY_CONTEXT.test(d);
+    let kind = null;
+    if (SHUT_OUT.test(d) && africa) kind = 'shutOut';
+    else if (africa && WHO_MAY.test(d)) kind = 'africa';
+    else if (!world && RESTRICTION.test(d) && WHO.test(d)) kind = 'elsewhere';
+    else if (world) kind = 'worldwide';
+    if (kind) found[kind] ??= line.slice(0, 300);
+  }
+  for (const [kind, verdict] of [['shutOut', 'excluded'], ['africa', 'africa'], ['elsewhere', 'excluded'], ['worldwide', 'worldwide']]) {
+    if (found[kind]) return { verdict, quote: found[kind] };
+  }
+  return { verdict: 'unknown', quote: null };
+}
+
 export function classifyCandidate(candidate, { config, now = new Date() } = {}) {
   const { title = '', url = '', source } = candidate || {};
   const snippet = cleanSnippet(candidate?.snippet);
@@ -253,10 +284,12 @@ export function classifyCandidate(candidate, { config, now = new Date() } = {}) 
   if (isClosedCall({ title, snippet, pageText, fieldsDeadline: fields['Next Deadline'] }, now)) return rejected('closed_call', fields);
 
   const film = passesFilmMediaGate({ title, snippet, url, pageText }, rules);
-  const africa = hasAfricaEvidence({ title, snippet, url, pageText, source });
+  const mentionsAfrica = hasAfricaEvidence({ title, snippet, url, pageText, source });
   const aiTerm = hits(rules.ai, head).length > 0;
   const aiWord = aiWordStrict(head);
   const ai = aiTerm || (aiWord && film);
+  // A worldwide call counts as open to Africans. An AI call keeps the 'ai' focus unless it names Africa.
+  const africa = mentionsAfrica || (!ai && eligibility(pageText.split(/(?<=[.!?])\s+/)).verdict === 'worldwide');
 
   if (!africa && !ai) return rejected('no_africa_or_ai', fields);
   if (!film) return rejected(ai && !africa ? 'ai_without_film_media' : 'africa_without_film_media', fields);

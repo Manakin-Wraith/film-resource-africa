@@ -58,6 +58,17 @@ jobs:
           BRAVE_SEARCH_API_KEY:          ${{ secrets.BRAVE_SEARCH_API_KEY }}
           RESEND_API_KEY:                ${{ secrets.RESEND_API_KEY }}
 
+      - name: Verify listings waiting for review
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          mkdir -p logs
+          node scanner/verify.mjs $DRY_RUN_FLAG 2>&1 | tee logs/verify.log
+        env:
+          DRY_RUN_FLAG:                  ${{ inputs.dry_run && '--dry-run' || '' }}
+          NEXT_PUBLIC_SUPABASE_URL:      ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY:     ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
       - name: Upload discovery log
         if: always()
         uses: actions/upload-artifact@v4

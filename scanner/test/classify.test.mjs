@@ -281,5 +281,5 @@ test('M5 a page that mentions an old closed call but has a future deadline is op
 });
 
 test('M6 rules version is exported for rejection-memory stamping', () => {
-  assert.equal(RULES_VERSION, 2);
+  assert.equal(RULES_VERSION, 3);
 });
