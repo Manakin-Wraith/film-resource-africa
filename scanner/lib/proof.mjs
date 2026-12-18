@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { deadlineDates, eligibility } from './classify.mjs';
 import { isDuplicate, normalizeUrl } from './dedup.mjs';
 import { isNewsArticleUrl, isNonCanonicalSource } from './extract.mjs';
-import { decode, isPublicHttpUrl } from './leads.mjs';
+import { decode, isPublicHttpUrl, readCapped } from './leads.mjs';
 import { normalizeApplyUrl } from './schedule.mjs';
 
 export { eligibility };
@@ -50,9 +50,9 @@ export async function copyImage(url, { fetchFile, upload }) {
   try {
     const res = await fetchFile(url);
     const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!res.ok || !IMAGE_TYPES[type] || Number(res.headers.get('content-length')) > MAX_IMAGE_BYTES) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length < 1000 || buf.length > MAX_IMAGE_BYTES) return null;
+    if (!res.ok || !IMAGE_TYPES[type]) return null;
+    const { buf, truncated } = await readCapped(res, MAX_IMAGE_BYTES);
+    if (truncated || buf.length < 1000) return null;
     const name = `opportunities/${createHash('sha1').update(url).digest('hex').slice(0, 16)}.${IMAGE_TYPES[type]}`;
     return await upload(name, buf, type);
   } catch { return null; }
@@ -70,7 +70,7 @@ export function duplicateIds(row, rows) {
 }
 
 // readPage(url) -> { status, url, html }; copyImage(url) -> stored URL or null.
-export async function verifyRow(row, { rows, now = new Date(), readPage, copyImage: copy }) {
+export async function verifyRow(row, { rows, now = new Date(), readPage, copyImage: copy, storageBase }) {
   const url = normalizeApplyUrl(row['Apply:']);
   const page = url ? await readPage(url) : { status: null, url: null, html: '' };
   const readable = page.status >= 200 && page.status < 300 && !!page.html;
@@ -83,7 +83,7 @@ export async function verifyRow(row, { rows, now = new Date(), readPage, copyIma
     duplicates: duplicateIds(row, rows),
   };
   // The image is copied to our own storage so it cannot disappear or change under us.
-  const source = readable && !row.og_image_url?.includes('/storage/v1/object/public/')
+  const source = readable && !(storageBase && row.og_image_url?.startsWith(`${storageBase}/storage/v1/object/public/`))
     ? ogImageUrl(page.html, page.url) || row.og_image_url : null;
   const stored = source ? await copy(source) : null;
   return { verification, ...(stored ? { og_image_url: stored } : {}) };
