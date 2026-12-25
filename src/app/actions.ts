@@ -102,7 +102,7 @@ export interface NewsItem {
   title: string;
   summary: string;
   content?: string;
-  category: 'industry_news' | 'deadline_alert' | 'new_opportunity' | 'tip' | 'community_spotlight' | 'trailer';
+  category: 'ai_in_film' | 'industry_news' | 'deadline_alert' | 'new_opportunity' | 'tip' | 'community_spotlight' | 'trailer';
   url?: string;
   slug?: string;
   image_url?: string;
@@ -296,13 +296,17 @@ export async function getTrailers(): Promise<NewsItem[]> {
   }
 }
 
+// The news section shows AI in film stories only (Dec 2026). Older stories keep their
+// /news/[slug] pages (getNewsArticle is unfiltered) but no longer appear in the lists.
+const NEWS_FEED_CATEGORY = 'ai_in_film';
+
 export async function getNews(): Promise<NewsItem[]> {
   try {
     const { data, error } = await supabase
       .from('news')
       .select('*, countries(iso_code, name)')
       .eq('status', 'published')
-      .neq('category', 'trailer')
+      .eq('category', NEWS_FEED_CATEGORY)
       .eq('is_truncated', false)
       .order('published_at', { ascending: false })
       .limit(6);
@@ -356,6 +360,7 @@ export async function getAllNews(): Promise<NewsItem[]> {
       .from('news')
       .select('id, title, summary, category, slug, published_at, image_url, geo_scope, country_id, countries(iso_code, name)')
       .eq('status', 'published')
+      .eq('category', NEWS_FEED_CATEGORY)
       .eq('is_truncated', false)
       .order('published_at', { ascending: false });
       

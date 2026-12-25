@@ -1,4 +1,4 @@
-import { Newspaper, AlertTriangle, Sparkles, Lightbulb, Star, Clapperboard } from 'lucide-react';
+import { Newspaper, AlertTriangle, Sparkles, Lightbulb, Star, Clapperboard, Film } from 'lucide-react';
 import { cw, type Colorway } from './colorways';
 
 // News category taxonomy — the single source for /news, /news/[slug], and
@@ -19,6 +19,7 @@ function entry(label: string, icon: typeof Newspaper, c: Colorway): NewsCategory
 }
 
 export const newsCategories: Record<string, NewsCategoryStyle> = {
+  ai_in_film: entry('AI in Film', Film, 'amber'),
   industry_news: entry('Industry News', Newspaper, 'blue'),
   deadline_alert: entry('Deadline Alert', AlertTriangle, 'red'),
   new_opportunity: entry('New Opportunity', Sparkles, 'green'),

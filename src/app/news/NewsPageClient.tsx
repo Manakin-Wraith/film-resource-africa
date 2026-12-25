@@ -7,19 +7,17 @@ import { NewsItem, trackSponsoredClick } from '@/app/actions';
 import type { SponsoredPlacement } from '@/app/actions';
 import NewsletterCTA from '@/components/NewsletterCTA';
 import { NewsSponsoredCard } from '@/components/SponsoredCard';
-import { Newspaper, Lightbulb, ArrowRight, Clapperboard, Play } from 'lucide-react';
+import { Newspaper, ArrowRight, Play } from 'lucide-react';
 import RelativeDate from '@/components/RelativeDate';
 import GeoIndicator from '@/components/GeoIndicator';
 import { decodeEntities, cleanText } from '@/lib/decodeEntities';
 import NewsImageFallback from '@/components/NewsImageFallback';
 import { newsCategories as categoryConfig } from '@/lib/newsCategoryConfig';
 
-const FILTER_TABS = [
+// One category (AI in Film) for now, so the tab row stays hidden until a second one is added.
+const FILTER_TABS: { key: string; label: string; icon: typeof Newspaper }[] = [
   { key: 'all', label: 'All', icon: Newspaper },
-  { key: 'industry_news', label: 'Industry News', icon: Newspaper },
-  { key: 'trailer', label: 'Trailers', icon: Clapperboard },
-  { key: 'tip', label: 'Tips', icon: Lightbulb },
-] as const;
+];
 
 export default function NewsPageClient({ news, placements = [] }: { news: NewsItem[]; placements?: SponsoredPlacement[] }) {
   const [activeFilter, setActiveFilter] = useState<string>('all');
@@ -38,10 +36,10 @@ export default function NewsPageClient({ news, placements = [] }: { news: NewsIt
         {/* Editorial header */}
         <div className="mb-8 md:mb-10">
           <div className="section-rule section-rule-muted" />
-          <span className="section-rubric">News & Insights</span>
+          <span className="section-rubric">AI in Film</span>
           <div className="flex items-baseline justify-between">
             <h1 className="text-[26px] md:text-[38px] font-bold font-heading leading-tight text-foreground">
-              From the Industry
+              What changed for filmmakers
             </h1>
             <span className="text-sm font-medium ml-4 shrink-0" style={{ color: 'var(--foreground-tertiary)' }}>
               {news.length} articles
@@ -50,6 +48,7 @@ export default function NewsPageClient({ news, placements = [] }: { news: NewsIt
         </div>
 
         {/* Filter tabs */}
+        {FILTER_TABS.length > 1 && (
         <div className="flex flex-wrap gap-2 mb-8">
           {FILTER_TABS.map((tab) => {
             const Icon = tab.icon;
@@ -76,10 +75,11 @@ export default function NewsPageClient({ news, placements = [] }: { news: NewsIt
             );
           })}
         </div>
+        )}
 
         {filtered.length === 0 && (
           <div className="text-center py-16" style={{ color: 'var(--foreground-tertiary)' }}>
-            <p>No articles in this category yet.</p>
+            <p>No AI in Film stories yet.</p>
           </div>
         )}
 

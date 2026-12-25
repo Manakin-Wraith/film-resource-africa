@@ -35,7 +35,7 @@ export const navGroups: NavGroup[] = [
       { href: '/projects', label: 'Projects in Development' },
     ],
   },
-  { label: 'News', href: '/news' },
+  { label: 'AI in Film', href: '/news', shortLabel: 'AI in Film' },
   { label: 'Crew & Jobs', href: '/call-sheet', shortLabel: 'Jobs' },
   { label: 'Companies', href: '/industry' },
   {
@@ -63,7 +63,7 @@ export interface MobileTab extends NavLink {
 export const mobileTabs: MobileTab[] = [
   { href: '/', label: 'Home', icon: Home },
   { href: '/directory', label: 'Opportunities', icon: Compass },
-  { href: '/news', label: 'News', icon: Newspaper },
+  { href: '/news', label: 'AI Film', icon: Newspaper },
   { href: '/call-sheet', label: 'Jobs', icon: Clapperboard },
   { href: '/members', label: 'Members', icon: Users },
 ];

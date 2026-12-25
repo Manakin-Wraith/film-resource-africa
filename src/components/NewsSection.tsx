@@ -96,16 +96,16 @@ export default function NewsSection({ news, placements = [], onSponsoredClaim }:
   return (
     <section id="news" className="mt-14 md:mt-20">
       <div className="section-rule section-rule-muted" />
-      <span className="section-rubric">Latest News</span>
+      <span className="section-rubric">AI in Film</span>
       <div className="flex items-baseline justify-between mb-6 md:mb-8">
         <h2 className="text-[26px] md:text-[34px] font-bold font-heading leading-tight text-foreground">
-          From the Industry
+          What changed for filmmakers
         </h2>
         <Link
           href="/news"
           className="text-sm font-semibold text-primary hover:text-primary-hover transition-colors flex items-center gap-1 ml-4 shrink-0"
         >
-          All news <ArrowRight size={12} />
+          All AI in Film <ArrowRight size={12} />
         </Link>
       </div>
 

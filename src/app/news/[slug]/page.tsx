@@ -112,7 +112,7 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ sl
         <div className="mb-8">
           <Breadcrumbs items={[
             { name: 'Home', href: '/' },
-            { name: 'News', href: '/news' },
+            { name: 'AI in Film', href: '/news' },
             { name: decodeEntities(article.title), href: `/news/${slug}` },
           ]} />
         </div>

@@ -7,17 +7,17 @@ import { ItemListJsonLd } from '@/components/JsonLd';
 export const revalidate = 300; // ISR: serve cached HTML, hit Postgres at most once per 5 min
 
 export const metadata: Metadata = {
-  title: 'News & Insights',
-  description: 'Latest industry news, deadline alerts, and insights for African filmmakers and creators.',
+  title: 'AI in Film',
+  description: 'What changed for filmmakers worldwide as AI reaches film: studios, tools, festivals and audiences. Every story checked at its source.',
   openGraph: {
-    title: 'News & Insights | Film Resource Africa',
-    description: 'Latest industry news, deadline alerts, and insights for African filmmakers and creators.',
+    title: 'AI in Film | Film Resource Africa',
+    description: 'What changed for filmmakers worldwide as AI reaches film: studios, tools, festivals and audiences. Every story checked at its source.',
     siteName: 'Film Resource Africa',
   },
   twitter: {
     card: 'summary',
-    title: 'News & Insights | Film Resource Africa',
-    description: 'Latest industry news, deadline alerts, and insights for African filmmakers and creators.',
+    title: 'AI in Film | Film Resource Africa',
+    description: 'What changed for filmmakers worldwide as AI reaches film: studios, tools, festivals and audiences. Every story checked at its source.',
   },
   alternates: {
     canonical: 'https://film-resource-africa.com/news',
@@ -41,9 +41,9 @@ export default async function NewsPage() {
   return (
     <>
       <div className="container mx-auto px-4 pt-6">
-        <Breadcrumbs items={[{ name: 'Home', href: '/' }, { name: 'News & Insights', href: '/news' }]} />
+        <Breadcrumbs items={[{ name: 'Home', href: '/' }, { name: 'AI in Film', href: '/news' }]} />
       </div>
-      <ItemListJsonLd name="African Film News & Insights" description="Latest industry news, deadline alerts, and insights for African filmmakers and creators." items={newsListItems} />
+      <ItemListJsonLd name="AI in Film" description="What changed for filmmakers worldwide as AI reaches film: studios, tools, festivals and audiences. Every story checked at its source." items={newsListItems} />
       <NewsPageClient news={news} placements={newsPlaycements} />
     </>
   );
