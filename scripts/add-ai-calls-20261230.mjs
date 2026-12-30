@@ -33,7 +33,7 @@ const rows = [
     deadline_date: '2027-01-01',
     application_status: 'closing_soon',
     directory_destination: 'directory_ai',
-    focus: 'ai',
+    focus: 'both',
     geo_scope: 'international',
     africa_relevance: 'Open worldwide, so African creators can enter.',
   },
@@ -72,7 +72,8 @@ for (const row of rows) {
   const out = { ...row, status: 'approved', votes: 0, last_verified_at: new Date().toISOString(), health: 'ok' };
   if (topCat && topCat !== 'null' && topCat !== 'undefined') out.category = topCat;
   for (const k of Object.keys(out)) if (columns.size && !columns.has(k)) { console.log(`  dropping unknown column ${k}`); delete out[k]; }
-  const dup = await get(`opportunities?select=id,title,status,slug&or=(title.ilike.${encodeURIComponent('*' + row.title.split(' ')[0] + '*')},slug.eq.${row.slug})`);
+  // Dry run matched OMNI Sydney (id 89) and WAIFF Cannes 2026 (id 84): different events, so only an exact title or slug counts as a duplicate.
+  const dup = await get(`opportunities?select=id,title,status,slug&or=(title.eq.${encodeURIComponent('"' + row.title + '"')},slug.eq.${row.slug})`);
   if (dup.length) { console.log(`EXISTS, skipping ${row.title}:`, JSON.stringify(dup)); continue; }
   if (!LIVE) { console.log(`DRY RUN would insert: ${row.title} (category ${out.category ?? 'none'})`); continue; }
   const r = await fetch(`${url}/rest/v1/opportunities`, { method: 'POST', headers: { ...headers, Prefer: 'return=representation' }, body: JSON.stringify(out) });
