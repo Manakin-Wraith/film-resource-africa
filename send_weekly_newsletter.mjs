@@ -1030,7 +1030,7 @@ function buildListSections(sections) {
     for (const it of sec.items) {
       const u = escapeHtml(trackUrl(`${siteUrl}/opportunities/${it.slug}`, 'reminder_call'));
       const cal = it.deadlineDate
-        ? googleCalendarLink({ title: it.title, slug: it.slug, deadline_date: it.deadlineDate, 'Next Deadline': it.note.split(' · ')[0] })
+        ? googleCalendarLink({ title: it.title, slug: it.slug, deadline_date: it.deadlineDate, 'Next Deadline': it.note.split(' · ').find(part => /^closes/i.test(part)) || it.note.split(' · ')[0] })
         : '';
       const calUrl = cal ? escapeHtml(trackUrl(cal, 'add_to_calendar_list')) : '';
       html += `

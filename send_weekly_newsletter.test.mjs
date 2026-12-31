@@ -120,6 +120,7 @@ test('#31 carries the curated lists with calendar links and the AI in Film block
   // Nine curated rows have a set closing date; the Bologna course only has an early-fee date.
   assert.equal((html.match(/\+ Add deadline to Google Calendar/g) || []).length, 9);
   assert.ok(html.includes('add_to_calendar_list'));
+  assert.ok(html.includes('Deadline%253A%2BCloses%2B10%2BFebruary'), 'Calendar details quote the closing date, not the first note part');
   assert.ok(!html.includes('Closing Soon') && !html.includes('Open for Applications'), 'Curated lists replace the automatic sections');
   // AI in Film: three stories, a tool note and a call, each with an FRA image card.
   assert.equal((html.match(/film-resource-africa\.com\/news\/ai31v2-[a-z0-9-]+\.jpg/g) || []).length, 5);
