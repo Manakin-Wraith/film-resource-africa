@@ -37,6 +37,7 @@ const row = {
   deadline_date: '2027-02-15',
   application_status: 'open',
   directory_destination: 'directory_calls',
+  category: 'Festivals',
   focus: 'africa',
   geo_scope: 'international',
   africa_relevance: "Africa's tourism and travel film festival, open to entrants worldwide.",
@@ -67,7 +68,7 @@ async function upload() {
 if (!LIVE) {
   console.log(`DRY RUN: would upload card to ${BUCKET}/${OBJ} (${IMG_URL})`);
   if (dup.length) console.log('DRY RUN: ITFFA row exists; would set og_image_url only where empty.');
-  else console.log(`DRY RUN: would insert ${row.title} (category ${topCat ?? 'none'})`);
+  else console.log(`DRY RUN: would insert ${row.title} (category ${row.category}, dest ${row.directory_destination})`);
   process.exit(0);
 }
 
@@ -80,7 +81,6 @@ if (dup.length) {
   }
 } else {
   const out = { ...row, status: 'approved', votes: 0, last_verified_at: new Date().toISOString(), health: 'ok', review_locked_at: new Date().toISOString() };
-  if (topCat && topCat !== 'null' && topCat !== 'undefined') out.category = topCat;
   for (const k of Object.keys(out)) if (columns.size && !columns.has(k)) { console.log(`  dropping unknown column ${k}`); delete out[k]; }
   const r = await fetch(`${url}/rest/v1/opportunities`, { method: 'POST', headers: { ...headers, Prefer: 'return=representation' }, body: JSON.stringify(out) });
   const body = await r.text();
