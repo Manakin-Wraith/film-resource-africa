@@ -62,6 +62,7 @@ Both layers share accounts, project data model, and brand — AFX is the paywall
 - [ ] Verified badge flow with line-producer auditor in the loop.
 - [ ] First paid Studio subscribers ($250/mo). Handshake contracts.
 - [ ] Shortlist + deadline nudges + personalized digest (FRA engagement engine feeding AFX signups).
+  - [x] **Add to calendar** (shipped 2026-12-31): Google Calendar / Apple Calendar / Outlook buttons on listing pages and a Google Calendar link in FRA Weekly. See [`add-to-calendar.md`](add-to-calendar.md).
 - [ ] Editorial: "What This Fund Actually Wants" briefs for the top 20 African funds (SEO + trust).
 - [ ] FRA Glossary — 80 finance terms in plain English, with African context.
 
