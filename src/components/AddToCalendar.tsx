@@ -19,8 +19,18 @@ import { trackAddToCalendar } from '@/lib/analytics';
  * third-party buttons, so the Apple button uses its name with a generic icon.
  */
 export default function AddToCalendar({ googleUrl, icsUrl, slug }: { googleUrl: string; icsUrl: string; slug: string }) {
+  // Lift on hover: the button rises 2px with a soft warm shadow. Tailwind 4 only
+  // applies hover: on devices that can hover, so phones get the same lift from
+  // active: while the button is pressed. The rise is skipped for people who ask
+  // for reduced motion; the shadow and border still change.
+  const lift =
+    'transition-[translate,box-shadow,border-color] duration-150 ease-out ' +
+    'hover:border-line-mid hover:shadow-[0_6px_14px_-6px_rgba(31,24,19,0.28)] motion-safe:hover:-translate-y-0.5 ' +
+    'active:border-line-mid active:shadow-[0_6px_14px_-6px_rgba(31,24,19,0.28)] motion-safe:active:-translate-y-0.5';
+
   const base =
-    'flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-2 sm:px-3 py-2 min-h-[56px] sm:min-h-[44px] rounded-lg border border-line text-[13px] font-semibold text-foreground leading-tight text-center hover:border-line-mid transition-colors';
+    'flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-2 sm:px-3 py-2 min-h-[56px] sm:min-h-[44px] rounded-lg border border-line text-[13px] font-semibold text-foreground leading-tight text-center ' +
+    lift;
 
   const label = (short: string, full: string): ReactNode => (
     <>
