@@ -1,0 +1,17 @@
+name: One-off add ITFFA 2027 listing (31 Dec 2026)
+on:
+  push:
+    branches: [fra-add-itffa-20261231]
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/itffa-20261231/add-itffa-20261231.mjs
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          LIVE: '0'
