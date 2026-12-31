@@ -74,6 +74,27 @@ const _NFVF_OPPORTUNITY = {
   slug: 'nfvf-netherlands-thuthuka-co-development-fund-2026',
 };
 
+// Wall calendar feature: opens the issue above the headline (approved for #31, 1 January 2027).
+// A month grid where the deadlines in this issue are circled and the try-it listing's day is
+// filled in. Built in HTML (no image to host). Set to null to hide.
+const CALENDAR_FEATURE = {
+  month: '2027-01',                       // YYYY-MM shown on the calendar page
+  eyebrow: 'NEW ON FRA',
+  headline: 'Never miss a deadline',
+  subline: 'Add any FRA deadline to your calendar in one tap.',
+  body: [
+    'Open listings on Film Resource Africa now have an "Add deadline to" row under the title. Pick Google Calendar, Apple Calendar or Outlook, and the closing date goes into your own calendar with a link back to the listing.',
+    'Apple Calendar and Outlook also remind you a week before and the day before. Google Calendar uses your usual reminders. In this email, look for "Add deadline to Google Calendar" under listings with a set closing date.',
+  ],
+  tryIt: {
+    slug: 'chroma-awards-elevenlabs',
+    title: 'Chroma Awards Season 2',
+    label: 'Chroma Awards, 7 January',
+    date: '2027-01-07',                   // filled in red on the calendar
+  },
+  note: 'Dates can change, so always check the official page before you apply.',
+};
+
 const WRITERS_SPOTLIGHT = null;
 const NFVF_OPPORTUNITY = null; // Closed 5 October 2026.
 
@@ -883,6 +904,96 @@ function buildFeaturedCalls(calls) {
   return '<tr><td style="height:12px;"></td></tr>' + cards;
 }
 
+/**
+ * Collect the deadline days (YYYY-MM-DD) of everything this issue lists, for the
+ * wall calendar. Featured calls may carry an optional deadlineDate.
+ */
+function issueDeadlineDates(lists) {
+  const days = new Set();
+  for (const list of lists) {
+    for (const o of list || []) {
+      const day = String(o?.deadline_date || o?.deadlineDate || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day)) days.add(day);
+    }
+  }
+  return [...days];
+}
+
+function buildCalendarFeature(feature, deadlineDates = []) {
+  if (!feature) return '';
+  const RED = '#d94f30', NAVY = '#14213d', SLATE = '#e9eef2', INK = '#5b6675';
+  const [year, month] = feature.month.split('-').map(Number);
+  const monthName = new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
+  const prefix = feature.month + '-';
+  const circled = new Set(deadlineDates.filter(d => d.startsWith(prefix)).map(d => Number(d.slice(8, 10))));
+  const filled = feature.tryIt?.date?.startsWith(prefix) ? Number(feature.tryIt.date.slice(8, 10)) : null;
+
+  // Monday-first weeks
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const lead = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+  const cells = [...Array(lead).fill(0), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)];
+  while (cells.length % 7) cells.push(0);
+  const cell = d => {
+    if (!d) return '<td></td>';
+    let st;
+    if (d === filled) st = `width:28px;line-height:28px;border:2px solid ${RED};border-radius:50%;background:${RED};color:#ffffff;font-weight:700;`;
+    else if (circled.has(d)) st = `width:28px;line-height:28px;border:2px solid ${RED};border-radius:50%;color:${NAVY};font-weight:700;`;
+    else st = `width:32px;line-height:32px;color:${INK};`;
+    return `<td align="center" style="padding:3px 4px;"><span style="display:inline-block;font-size:14px;${st}">${d}</span></td>`;
+  };
+  let rows = '';
+  for (let i = 0; i < cells.length; i += 7) rows += '<tr>' + cells.slice(i, i + 7).map(cell).join('') + '</tr>';
+  const heads = 'MTWTFSS'.split('').map(h => `<td align="center" style="padding:0 0 4px;font-size:11px;font-weight:700;color:#9aa3ad;">${h}</td>`).join('');
+  const ring = `<td align="center" style="padding:0 22px;"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${NAVY};"></span></td>`;
+
+  const legend = [
+    circled.size ? `<span style="color:${RED};font-weight:700;">&#9711;</span> Deadlines in this issue` : '',
+    filled ? `<span style="color:${RED};font-weight:700;">&#9679;</span> ${escapeHtml(feature.tryIt.label)}` : '',
+  ].filter(Boolean).join(' &nbsp;&nbsp;');
+  const body = (feature.body || []).map((p, i) => `<p style="margin:${i ? '8px' : '0'} 0 0;font-size:14px;line-height:1.6;color:#37352f;">${escapeHtml(p)}</p>`).join('\n');
+  const tryUrl = feature.tryIt?.slug ? escapeHtml(trackUrl(`${siteUrl}/opportunities/${feature.tryIt.slug}`, 'calendar_feature')) : '';
+
+  return `
+          <!-- Wall calendar feature -->
+          <tr>
+            <td style="padding:24px 16px 0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${SLATE};border-radius:12px;">
+                <tr><td style="padding:26px 24px 6px;">
+                  <p style="margin:0;font-family:'Courier New',monospace;font-size:12px;font-weight:700;letter-spacing:2px;color:${RED};">${escapeHtml(feature.eyebrow)}</p>
+                  <h2 style="margin:8px 0 0;font-size:30px;line-height:1.1;font-weight:800;color:${NAVY};letter-spacing:-0.5px;">${escapeHtml(feature.headline)}</h2>
+                  <p style="margin:8px 0 0;font-size:15px;line-height:1.5;color:${INK};">${escapeHtml(feature.subline)}</p>
+                </td></tr>
+                <tr><td align="center" style="padding:18px 16px 4px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto;"><tr>${ring}${ring}${ring}</tr></table>
+                  <table role="presentation" cellpadding="0" cellspacing="0" style="width:310px;max-width:100%;background:#ffffff;border-radius:10px;margin:-5px auto 0;box-shadow:0 2px 6px rgba(20,33,61,0.12);">
+                    <tr><td align="center" style="background:${RED};border-radius:10px 10px 0 0;padding:12px 0;font-size:15px;font-weight:800;letter-spacing:2px;color:#ffffff;">${escapeHtml(monthName.toUpperCase())} ${year}</td></tr>
+                    <tr><td align="center" style="padding:12px 8px 10px;">
+                      <table role="presentation" cellpadding="0" cellspacing="0"><tr>${heads}</tr>${rows}</table>
+                    </td></tr>
+                  </table>
+                  ${legend ? `<p style="margin:10px 0 0;font-size:12px;color:${INK};">${legend}</p>` : ''}
+                </td></tr>
+                <tr><td style="padding:14px 24px 24px;">
+                  ${body}
+                  ${tryUrl ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px 0 0;"><tr><td style="background:${RED};border-radius:8px;">
+                    <a href="${tryUrl}" style="display:inline-block;padding:12px 20px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;">Try it on ${escapeHtml(feature.tryIt.title)} &rarr;</a>
+                  </td></tr></table>` : ''}
+                  ${feature.note ? `<p style="margin:10px 0 0;font-size:11px;line-height:1.5;color:#8a939d;">${escapeHtml(feature.note)}</p>` : ''}
+                </td></tr>
+              </table>
+            </td>
+          </tr>`;
+}
+
+function calendarFeatureText(feature) {
+  if (!feature) return '';
+  let text = `--- ${feature.eyebrow} ---\n\n${feature.headline}\n${feature.subline}\n\n`;
+  for (const p of feature.body || []) text += `${p}\n\n`;
+  if (feature.tryIt?.slug) text += `Try it on ${feature.tryIt.title}: ${siteUrl}/opportunities/${feature.tryIt.slug}\n\n`;
+  if (feature.note) text += `${feature.note}\n\n`;
+  return text;
+}
+
 function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, weekLabel, callSheetListings, communitySpotlights, partners, episodeNumber, itcOpportunity, nfvfOpportunity, industryListings, featuredMember, featuredListing }) {
   // Deduplicate: if an opp appears in closingSoon, don't show it again in newlyOpen or justAdded.
   // Also exclude any opp that has its own featured card (NFVF / ITC) from the list sections.
@@ -895,6 +1006,7 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
   ].filter(Boolean));
   const filteredOpen = newlyOpen.filter(o => !closingIds.has(o.id) && !featuredOppSlugs.has(o.slug));
   const filteredAdded = justAdded.filter(o => !closingIds.has(o.id) && !openIds.has(o.id) && !featuredOppSlugs.has(o.slug));
+  const calendarFeature = buildCalendarFeature(CALENDAR_FEATURE, issueDeadlineDates([closingSoon, filteredOpen, filteredAdded, FEATURED_CALLS?.items]));
 
   let sections = buildWritersSpotlightCard(WRITERS_SPOTLIGHT);
 
@@ -1220,9 +1332,11 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
             </td>
           </tr>
 
+          ${calendarFeature}
+
           <!-- Title -->
           <tr>
-            <td style="padding:24px 24px 4px;">
+            <td style="padding:${calendarFeature ? '28px' : '24px'} 24px 4px;">
               <h1 style="margin:0;font-size:22px;font-weight:700;color:#37352f;line-height:1.3;">${escapeHtml(headline)}</h1>
             </td>
           </tr>
@@ -1281,6 +1395,7 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
 
 function buildPlainText({ closingSoon, newlyOpen, justAdded, news, proTip, weekLabel, callSheetListings, itcOpportunity, nfvfOpportunity, industryListings, featuredListing }) {
   let text = `FILM RESOURCE AFRICA — Weekly Opportunities Digest\nWeek of ${weekLabel}\n\n`;
+  text += calendarFeatureText(CALENDAR_FEATURE);
 
   if (FEATURED_CALLS) {
     text += `--- ${FEATURED_CALLS.heading.toUpperCase()} ---\n\n`;

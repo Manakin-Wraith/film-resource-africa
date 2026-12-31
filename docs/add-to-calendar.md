@@ -13,6 +13,7 @@ Filmmakers can put an opportunity's deadline in their own calendar from the list
 - **Google Calendar** opens a prefilled event (`calendar.google.com/calendar/render?action=TEMPLATE...`), which opens the Google Calendar app on phones.
 - **Apple Calendar and Outlook** both download the same `.ics` file from `/api/calendar/<slug>.ics`.
 - **FRA Weekly:** each opportunity row with a valid future `deadline_date` gets a "+ Add deadline to Google Calendar" link, tracked like the other newsletter links (`add_to_calendar_<tag>`). First issue with it: #31 (1 January 2027).
+- **Launch feature in FRA Weekly #31:** `CALENDAR_FEATURE` in `send_weekly_newsletter.mjs` puts a "Never miss a deadline" wall calendar above the headline: an HTML month grid (no image) with this issue's deadlines circled and the try-it listing's day filled, plus a short write-up and a button to that listing. Approved by the owner on 31 December 2026. Set it to `null` to drop it from later issues.
 
 ## The event
 

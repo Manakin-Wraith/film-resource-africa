@@ -79,3 +79,23 @@ test('preview renders the featured calls without saving or sending a newsletter'
   assert.ok(!escaped.includes('<script>'));
   assert.equal(vm.runInContext('buildFeaturedCalls(null)', context), '');
 });
+
+test('wall calendar feature opens the issue above the headline, in HTML and plain text', async () => {
+  const { drafts, context } = await renderNewsletter('--dry-run');
+  const { body_html: html, body_plain: plain } = drafts[0];
+  const feature = html.indexOf('Never miss a deadline');
+  assert.ok(feature > 0, 'Calendar feature missing');
+  assert.ok(feature < html.indexOf('<h1'), 'Calendar feature must sit above the headline');
+  assert.ok(html.includes('JANUARY 2027'));
+  assert.ok(html.includes('Try it on Chroma Awards Season 2'));
+  assert.ok(plain.indexOf('Never miss a deadline') < plain.indexOf('2027 DEADLINES TO PLAN FOR'));
+
+  const block = vm.runInContext(`buildCalendarFeature(CALENDAR_FEATURE, ['2027-01-06', '2027-01-15', '2027-02-08', 'bad'])`, context);
+  const circledDays = [...block.matchAll(/border:2px solid #d94f30;border-radius:50%;color:#14213d;font-weight:700;">(\d+)</g)].map(m => Number(m[1]));
+  assert.deepEqual(circledDays, [6, 15], 'Only this month\'s deadlines are circled');
+  assert.match(block, /background:#d94f30;color:#ffffff;font-weight:700;">7</, 'Try-it day is filled');
+  // January 2027 starts on a Friday: four empty cells before day 1 in a Monday-first week.
+  assert.match(block, /<tr><td><\/td><td><\/td><td><\/td><td><\/td><td align="center"[^>]*><span[^>]*>1</);
+  assert.equal(vm.runInContext('buildCalendarFeature(null)', context), '');
+  assert.deepEqual(JSON.parse(vm.runInContext(`JSON.stringify(issueDeadlineDates([[{ deadline_date: '2027-01-06T00:00:00' }], [{ deadlineDate: '2027-01-06' }, {}], null]))`, context)), ['2027-01-06']);
+});
