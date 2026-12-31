@@ -146,6 +146,14 @@ const FEATURED_CALLS = {
 // deadlineDate get a "+ Add deadline to Google Calendar" link and a circle on the wall calendar.
 // Set to null to go back to the automatic sections.
 const LIST_SECTIONS = [
+  // New on FRA this week and closing before #32 (added 31 Dec on Gerhard's "Add them"; dates from each
+  // call's official page, checked 31 Dec, except DOCUBOX, whose portal didn't load: its dates rest on the
+  // morning scan's check of DOCUBOX's own posts).
+  { heading: 'New this week, closing soon', items: [
+    { slug: 'hot-docs-2027', title: 'Hot Docs 2027 (late deadline)', note: 'Late deadline 4 January · Documentary festival in Toronto, 23 April to 2 May · Features need an Ontario premiere, shorts a Toronto premiere · Late fee CAD 70 to 165', deadlineDate: '2027-01-04' },
+    { slug: 'docubox-2026-2027-open-call', title: 'DOCUBOX Open Call 2026/2027 (East Africa)', note: 'Closes 5 January, 22:59 SAST · Kenya, Tanzania, Uganda, Rwanda, Burundi, Ethiopia and DRC only · US$8,000 each for four shorts, US$20,000 each for three features', deadlineDate: '2027-01-05' },
+    { slug: 'rapport-festival-of-film-2027', title: 'Rapport Festival of Film 2027 (late deadline)', note: 'Late deadline 5 January · Needs a Black or Sub-Saharan African diaspora member in a key role · London, 19–21 March · Late fee US$10 to 25', deadlineDate: '2027-01-05' },
+  ]},
   { heading: 'Still open', items: [
     { slug: 'future-skills-film-project-2027-africa-future-skills-indaba', title: 'Future Skills Film Project 2027', note: 'Closes 15 January · Ages 18–28 in any African Union country · R3,000 and a mentor for a 3–5 minute documentary' , deadlineDate: '2027-01-15' },
     { slug: 'nfvf-ifas-south-african-delegation-to-series-mania-forum-2027', title: 'NFVF/IFAS South African delegation to Series Mania Forum 2027', note: 'Closes 15 January · NFVF Tier 1 producers with a TV series project · Lille, 23–25 March' , deadlineDate: '2027-01-15' },

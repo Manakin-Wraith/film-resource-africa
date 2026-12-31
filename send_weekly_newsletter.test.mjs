@@ -104,7 +104,7 @@ test('wall calendar feature opens the issue above the headline, in HTML and plai
 test('#31 carries the curated lists with calendar links and the AI in Film block, in order', async () => {
   const { drafts } = await renderNewsletter('--dry-run');
   const { body_html: html, body_plain: plain } = drafts[0];
-  const order = ['Never miss a deadline', 'Doha Film Institute Grants', 'Still open', 'Also coming up', 'AI in Film this week'];
+  const order = ['Never miss a deadline', 'Doha Film Institute Grants', 'New this week, closing soon', 'DOCUBOX Open Call', 'Still open', 'Also coming up', 'AI in Film this week'];
   let last = -1;
   for (const marker of order) {
     const at = html.indexOf(marker);
@@ -112,13 +112,14 @@ test('#31 carries the curated lists with calendar links and the AI in Film block
     last = at;
   }
   last = -1;
-  for (const marker of ['Never miss a deadline', 'JANUARY DEADLINES', 'STILL OPEN', 'ALSO COMING UP', 'AI IN FILM THIS WEEK']) {
+  for (const marker of ['Never miss a deadline', 'JANUARY DEADLINES', 'NEW THIS WEEK, CLOSING SOON', 'STILL OPEN', 'ALSO COMING UP', 'AI IN FILM THIS WEEK']) {
     const at = plain.indexOf(marker);
     assert.ok(at > last, `Missing or out of order in plain text: ${marker}`);
     last = at;
   }
-  // Nine curated rows have a set closing date; the Bologna course only has an early-fee date.
-  assert.equal((html.match(/\+ Add deadline to Google Calendar/g) || []).length, 9);
+  // Twelve curated rows have a set closing date; the Bologna course only has an early-fee date.
+  assert.equal((html.match(/\+ Add deadline to Google Calendar/g) || []).length, 12);
+  assert.ok(html.includes('Deadline%253A%2BLate%2Bdeadline%2B4%2BJanuary'), 'Hot Docs calendar details quote its late deadline');
   assert.ok(html.includes('add_to_calendar_list'));
   assert.ok(html.includes('Deadline%253A%2BCloses%2B10%2BFebruary'), 'Calendar details quote the closing date, not the first note part');
   assert.ok(!html.includes('Closing Soon') && !html.includes('Open for Applications'), 'Curated lists replace the automatic sections');
@@ -127,6 +128,6 @@ test('#31 carries the curated lists with calendar links and the AI in Film block
   assert.ok(plain.includes('Why it matters:'));
   // Wall calendar circles this issue's January deadlines and fills Chroma's day.
   const circled = [...html.matchAll(/border:2px solid #d94f30;border-radius:50%;color:#14213d;font-weight:700;">(\d+)</g)].map(m => Number(m[1]));
-  assert.deepEqual(circled, [6, 10, 15, 22, 25, 31]);
+  assert.deepEqual(circled, [4, 5, 6, 10, 15, 22, 25, 31]);
   assert.match(html, /background:#d94f30;color:#ffffff;font-weight:700;">7</);
 });
