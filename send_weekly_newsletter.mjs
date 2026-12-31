@@ -181,7 +181,8 @@ const AI_IN_FILM = {
       title: 'German voice actors get a new Netflix deal, and a split over AI training',
       body: "A new deal between Netflix and the actors' union BFFS starts on 1 January and runs to 2031. Netflix must get a voice actor's separate, explicit consent before it copies their voice with AI. Consent to AI training sits in each job's contract, with no agreed pay for it yet, and the union says refusing can cost you the job. The BBC reported on 26 December that actors are divided.",
       why: "Dubbing is how films travel across Africa's languages. Read every AI clause before you or your cast sign, for training as well as cloning.",
-      url: 'https://www.bffs.de/information-zu-bffs-netflix-vertraegen-zu-regeln-fuer-den-einsatz-von-ki/',
+      // Link swapped 31 Dec to TNW's 26 Dec report (cites the BBC and BFFS), checked against every line above.
+      url: 'https://thenextweb.com/news/german-voice-actors-netflix-ai-training-agreement',
       image: 'https://film-resource-africa.com/news/ai31v2-voice-consent.jpg',
       imageCredit: 'FRA Weekly',
     },
