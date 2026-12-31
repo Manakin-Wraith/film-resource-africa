@@ -99,40 +99,115 @@ const WRITERS_SPOTLIGHT = null;
 const NFVF_OPPORTUNITY = null; // Closed 5 October 2026.
 
 // Curated lead section: calls to plan for, in deadline order. Set to null to hide.
+// FRA Weekly #31 (1 Jan 2027) lead cards, from the approved #31 samples (25-31 Dec).
+// deadlineDate (one date or a list) only marks the wall calendar; the card shows `deadline`.
 const FEATURED_CALLS = {
-  heading: '2027 deadlines to plan for',
-  headline: 'Four 2027 deadlines to plan for now',
-  subline: 'Documentary and feature funding, a pitching market and a talent programme for African filmmakers and their co-producers.',
+  heading: 'January deadlines',
+  headline: 'New: AI in Film, plus Doha and NFVF close 6 January',
+  subline: "Four January deadlines lead this week. Further down, our new AI in Film section: what changed for filmmakers worldwide, checked at source.",
   items: [
     {
-      slug: 'sheffield-docfest-meetmarket',
-      title: 'Sheffield DocFest MeetMarket 2027',
-      deadline: 'Open · Closes 25 January, 20:00 SAST',
-      summary: 'A pitching and matchmaking market for documentary features and series from around the world, not a grant. Meetings run 10–11 June 2027. £30 entry fee excl. VAT; selected teams pay a further £260 excl. VAT per person. Discounts or waivers apply for DAC-list countries.',
-      imageUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/opportunities/og-sheffield-meetmarket-2027.jpg',
+      slug: 'doha-film-institute-dfi-grants-programme',
+      title: 'Doha Film Institute Grants — Spring 2027',
+      deadline: 'Open · Closes 6 January, 16:00 SAST',
+      deadlineDate: '2027-01-06', // for the wall calendar
+      summary: "Non-recoupable grants for development, production and post-production, in a short window that opened on 23 December. Open to MENA filmmakers, including North Africa, and to filmmakers from countries on DFI's non-MENA list, so check that list for your country first. Free to apply.",
+      imageUrl: 'https://film-resource-africa.com/og-screenshots/38.jpg',
     },
     {
-      slug: 'torinofilmlab-co-production-fund',
-      title: 'TorinoFilmLab Co-Production Fund 2027',
-      deadline: 'Open · Closes 8 February, 16:00 SAST',
-      summary: 'Three €50,000 grants for features over 60 minutes in advanced development. An eligible European MEDIA producer applies with a non-MEDIA co-producer.',
-      imageUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/opportunities/og-tfl-coproduction-2027.jpg',
+      slug: 'nfvf-international-bursary-for-film-and-tv-postgraduate-study-january-2027-intak',
+      title: 'NFVF International Bursary 2027',
+      deadline: 'Open · Closes 6 January, 17:00 SAST',
+      deadlineDate: '2027-01-06', // for the wall calendar
+      summary: "One bursary of up to R320,000 for a South African citizen or permanent resident accepted for full-time postgraduate film or TV study abroad from January 2027, in a programme no South African institution offers. Acting and live performance courses don't qualify, and travel isn't covered.",
+      imageUrl: null,
     },
     {
-      slug: 'idfa-bertha-fund-ibf',
-      title: 'IDFA Bertha Fund Classic 2027',
-      deadline: 'Entries open late December · Closes 10 February',
-      summary: 'Documentary grants of up to €7,500 for development or €25,000 for production and post-production, for directors from listed countries, including South Africa and Uganda. There is no June 2027 round.',
-      imageUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/opportunities/og-idfa-bertha-classic-2027.jpg',
+      slug: 'durban-filmmart-pitch-and-finance-forum',
+      title: 'Durban FilmMart Pitch and Finance Forum 2027',
+      deadline: 'Open · Animation closes 10 January · Live action closes 31 January, 23:59 SAST',
+      deadlineDate: ['2027-01-10', '2027-01-31'], // for the wall calendar
+      summary: 'African projects in development pitch to co-producers, broadcasters and funds in Durban in July 2027. The producer, director or writer must hold African citizenship, and both a producer and a director must be attached. One representative per selected project gets a return economy flight and six nights\' accommodation. The application page still shows "closed" labels beside these open dates.',
+      imageUrl: 'https://film-resource-africa.com/og-screenshots/17.jpg',
     },
     {
-      slug: 'talents-durban',
-      title: 'Talents Durban 2027',
-      deadline: 'Closes 15 February',
-      summary: 'Mentorship and industry sessions for emerging filmmakers and critics from Africa and the diaspora with at least two completed professional projects. Check the application page before submitting: it has shown conflicting open and closed notices.',
-      imageUrl: 'https://rcgynwcttgvqcnbyfhiz.supabase.co/storage/v1/object/public/directory-logos/opportunities/og-talents-durban-2027.png',
+      slug: 'the-whickers-film-and-tv-funding-award-2027',
+      title: 'The Whickers Film & TV Funding Award 2027',
+      deadline: 'Open · Closes 22 January, 14:00 SAST',
+      deadlineDate: '2027-01-22', // for the wall calendar
+      summary: "£120,000 for a director's first feature documentary (50 minutes or more) at late development or early production, and £25,000 for the runner-up. Open worldwide, with a budget cap of £600,000 and an executive producer or mentor attached. The award is paid to a company or fiscal sponsor, not an individual. Free to enter.",
+      imageUrl: 'https://www.whickerawards.com/wp-content/uploads/2018/02/film-and-tv-hero.jpg',
     },
   ],
+};
+
+// Curated short lists under the featured cards (#31). When set, they replace the automatic
+// Closing Soon / Open / Just Added sections, as in the #30 send and the #31 samples. Rows with a
+// deadlineDate get a "+ Add deadline to Google Calendar" link and a circle on the wall calendar.
+// Set to null to go back to the automatic sections.
+const LIST_SECTIONS = [
+  { heading: 'Still open', items: [
+    { slug: 'future-skills-film-project-2027-africa-future-skills-indaba', title: 'Future Skills Film Project 2027', note: 'Closes 15 January · Ages 18–28 in any African Union country · R3,000 and a mentor for a 3–5 minute documentary' , deadlineDate: '2027-01-15' },
+    { slug: 'nfvf-ifas-south-african-delegation-to-series-mania-forum-2027', title: 'NFVF/IFAS South African delegation to Series Mania Forum 2027', note: 'Closes 15 January · NFVF Tier 1 producers with a TV series project · Lille, 23–25 March' , deadlineDate: '2027-01-15' },
+    { slug: 'idfa-project-space-2027', title: 'IDFA Project Space 2027', note: 'Closes 1 February, 13:00 SAST · Paid mentorship (from €1,400) for a first or second feature documentary' , deadlineDate: '2027-02-01' },
+    { slug: 'alternativa-film-festival-2027-open-call', title: 'Alternativa Film Festival 2027', note: 'Closes 1 March · Free · Shorts by African directors, features from Africa, Asia and Latin America · US$120,000 in prizes' , deadlineDate: '2027-03-01' },
+    { slug: 'international-filmmaking-academy-13th-masterclass-bologna', title: 'International Filmmaking Academy Masterclass 2027, Bologna', note: 'Early fee of €5,000 until 31 March · Paid two-week course, 22 June to 5 July' },
+    { slug: 'cinespace-short-film-competition-2027', title: 'CineSpace Short Film Competition 2027', note: 'Closes 1 August · Free · Shorts up to 10 minutes using NASA imagery · US$10,000 top prize' , deadlineDate: '2027-08-01' },
+  ]},
+  { heading: 'Also coming up', items: [
+    { slug: 'sheffield-docfest-meetmarket', title: 'Sheffield DocFest MeetMarket 2027', note: 'Closes 25 January, 20:00 SAST' , deadlineDate: '2027-01-25' },
+    { slug: 'torinofilmlab-co-production-fund', title: 'TorinoFilmLab Co-Production Fund 2027', note: 'Closes 8 February, 16:00 SAST' , deadlineDate: '2027-02-08' },
+    { slug: 'idfa-bertha-fund-ibf', title: 'IDFA Bertha Fund Classic 2027', note: 'Entries open late December · Closes 10 February' , deadlineDate: '2027-02-10' },
+    { slug: 'talents-durban', title: 'Talents Durban 2027', note: 'Closes 15 February · check the application page is open' , deadlineDate: '2027-02-15' },
+  ]},
+];
+
+// AI in Film this week (#31): version 2 agreed for #31, every item checked at its original source on
+// 28 Dec 2026 (sources: fra-weekly/fra-weekly-31-ai-in-film-v2.js in the project folder). FRA's own image
+// cards are hosted on the site (public/news/ai31v2-*.jpg). Set to null to hide.
+const AI_IN_FILM = {
+  heading: 'AI in Film this week',
+  subtitle: 'What changed for filmmakers, worldwide',
+  stories: [
+    {
+      title: 'German voice actors get a new Netflix deal, and a split over AI training',
+      body: "A new deal between Netflix and the actors' union BFFS starts on 1 January and runs to 2031. Netflix must get a voice actor's separate, explicit consent before it copies their voice with AI. Consent to AI training sits in each job's contract, with no agreed pay for it yet, and the union says refusing can cost you the job. The BBC reported on 26 December that actors are divided.",
+      why: "Dubbing is how films travel across Africa's languages. Read every AI clause before you or your cast sign, for training as well as cloning.",
+      url: 'https://www.bffs.de/information-zu-bffs-netflix-vertraegen-zu-regeln-fuer-den-einsatz-von-ki/',
+      image: 'https://film-resource-africa.com/news/ai31v2-voice-consent.jpg',
+      imageCredit: 'FRA Weekly',
+    },
+    {
+      title: 'Michael used AI to change dialogue instead of reshooting',
+      body: "Lionsgate used AI dubbing from Flawless on more than two dozen shots after the third act was reworked, Deadline and Variety reported on 22 December. Flawless itself collapsed in the autumn and its software was sold, Variety reported. Lionsgate declined to comment.",
+      why: 'AI dubbing is now fixing problems on studio films, and the same tools could make dubbing African films into other languages cheaper.',
+      url: 'https://au.variety.com/2026/film/news/lionsgate-used-flawless-ai-redub-michael-third-act-retooled-43963/',
+      image: 'https://film-resource-africa.com/news/ai31v2-michael-dubbing.jpg',
+      imageCredit: 'FRA Weekly',
+    },
+    {
+      title: 'AI agents can now run cameras on set, with a person in charge',
+      body: 'Osmo, a San Francisco production studio, has released free, open-source software that lets an AI agent check settings, log takes and roll ARRI, RED and Sony cameras together. It is read-only until a crew member switches it on, it can never erase or format a card, and its makers say someone who knows the camera must stay on set.',
+      why: 'AI is moving from the edit suite onto the set, so decide now who on your crew signs off on what an agent can touch.',
+      url: 'https://github.com/osmo-media/osmo-film-set-mcp',
+      image: 'https://film-resource-africa.com/news/ai31v2-ai-on-set.jpg',
+      imageCredit: 'FRA Weekly',
+    },
+  ],
+  tool: {
+    label: 'Tool note',
+    text: 'Kling AI opened Kling 4.5 Preview to subscribers on 14 December. It makes up to 45 seconds of video in one go, with several shots, dialogue with lip sync, music and sound, and it adds 18 languages, including French and Arabic. A cheaper 480p draft mode lets you test an idea first.',
+    url: 'https://kling.ai/blog/kling45preview-is-now-live-subscribers-get-early-access',
+    image: 'https://film-resource-africa.com/news/ai31v2-kling-45.jpg',
+    imageCredit: 'FRA Weekly',
+  },
+  call: {
+    label: 'AI film call',
+    text: 'Chroma Awards Season 2, run with ElevenLabs, takes AI films, music videos, ads and more made after 1 February 2026. Entries close 7 January at 11:45 PM Pacific time (09:45 SAST on 8 January), and the prizes add up to over US$450,000 in cash and travel.',
+    url: 'https://chromaawards.com/',
+    image: 'https://film-resource-africa.com/news/ai31v2-chroma-s2.jpg',
+    imageCredit: 'FRA Weekly',
+  },
 };
 
 // Parked for a future edition — no member spotlight this edition (AFX is the sole spotlight).
@@ -889,7 +964,7 @@ function buildFeaturedCalls(calls) {
     <tr>
       <td style="padding:8px 16px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e8e8e8;border-radius:10px;overflow:hidden;">
-          <tr><td><a href="${url}"><img src="${escapeHtml(c.imageUrl)}" alt="${escapeHtml(c.title)}" width="606" style="width:100%;max-width:606px;height:auto;display:block;" /></a></td></tr>
+          ${c.imageUrl ? `<tr><td><a href="${url}"><img src="${escapeHtml(c.imageUrl)}" alt="${escapeHtml(c.title)}" width="606" style="width:100%;max-width:606px;height:auto;display:block;" /></a></td></tr>` : ''}
           <tr><td style="padding:14px 18px 16px;">
             <p style="margin:0 0 4px;font-size:12px;font-weight:700;color:#b8860b;">${escapeHtml(c.deadline)}</p>
             <a href="${url}" style="color:#37352f;font-weight:700;font-size:17px;text-decoration:none;line-height:1.35;">${escapeHtml(c.title)}</a>
@@ -904,16 +979,84 @@ function buildFeaturedCalls(calls) {
   return '<tr><td style="height:12px;"></td></tr>' + cards;
 }
 
+function aiImageRow(item) {
+  return `
+    <tr><td style="padding:12px 16px 0;">
+      <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.title || item.label)}" width="536" style="width:100%;max-width:536px;height:auto;display:block;border-radius:6px;border:1px solid #e8e8e8;background:#f7f6f3;" />
+      ${item.imageCredit ? `<span style="color:#9b9a97;font-size:10px;">Image: ${escapeHtml(item.imageCredit)}</span>` : ''}
+    </td></tr>`;
+}
+
+function buildAiInFilmSection(block) {
+  if (!block) return '';
+  // Every story, the tool note and the call must carry an image (Gerhard, 25 Dec).
+  const missing = [...block.stories, block.tool, block.call].filter(x => x && !x.image).map(x => x.title || x.label);
+  if (missing.length) throw new Error(`AI in Film: no image for ${missing.join('; ')}`);
+  let html = buildSectionHeading(block.heading, block.subtitle);
+  html += '<tr><td style="padding:0 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e8e8e8;border-radius:8px;overflow:hidden;">';
+  for (const s of block.stories) {
+    const u = s.url ? escapeHtml(trackUrl(s.url, 'ai_in_film')) : null;
+    const title = u
+      ? `<a href="${u}" style="color:#37352f;font-weight:600;font-size:15px;text-decoration:none;line-height:1.5;">${escapeHtml(s.title)}</a>`
+      : `<span style="color:#37352f;font-weight:600;font-size:15px;line-height:1.5;">${escapeHtml(s.title)}</span>`;
+    html += aiImageRow(s);
+    html += `
+    <tr><td style="padding:8px 16px 12px;border-bottom:1px solid #f0f0f0;">
+      ${title}
+      <br/><span style="color:#787774;font-size:13px;line-height:1.5;">${escapeHtml(s.body)}</span>
+      <br/><span style="color:#37352f;font-size:13px;line-height:1.5;"><strong>Why it matters:</strong> ${escapeHtml(s.why)}</span>
+    </td></tr>`;
+  }
+  for (const extra of [block.tool, block.call]) {
+    if (!extra) continue;
+    const link = extra.url ? ` <a href="${escapeHtml(trackUrl(extra.url, 'ai_in_film'))}" style="color:#2f80ed;text-decoration:none;">Read more</a>` : '';
+    html += aiImageRow(extra);
+    html += `
+    <tr><td style="padding:10px 16px;border-bottom:1px solid #f0f0f0;background:#f7f6f3;">
+      <span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#9b9a97;">${escapeHtml(extra.label)}</span>
+      <br/><span style="color:#37352f;font-size:13px;line-height:1.5;">${escapeHtml(extra.text)}</span>${link}
+    </td></tr>`;
+  }
+  html += '</table></td></tr>';
+  return html;
+}
+
+function buildListSections(sections) {
+  if (!sections) return '';
+  let html = '';
+  for (const sec of sections) {
+    html += buildSectionHeading(sec.heading);
+    html += '<tr><td style="padding:0 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e8e8e8;border-radius:8px;overflow:hidden;">';
+    for (const it of sec.items) {
+      const u = escapeHtml(trackUrl(`${siteUrl}/opportunities/${it.slug}`, 'reminder_call'));
+      const cal = it.deadlineDate
+        ? googleCalendarLink({ title: it.title, slug: it.slug, deadline_date: it.deadlineDate, 'Next Deadline': it.note.split(' · ')[0] })
+        : '';
+      const calUrl = cal ? escapeHtml(trackUrl(cal, 'add_to_calendar_list')) : '';
+      html += `
+    <tr><td style="padding:10px 16px;border-bottom:1px solid #f0f0f0;">
+      <a href="${u}" style="color:#37352f;font-weight:600;font-size:14px;text-decoration:none;">${escapeHtml(it.title)}</a>
+      <br/><span style="color:#8c8c8c;font-size:12px;">${escapeHtml(it.note)}</span>
+      ${calUrl ? `<br/><a href="${calUrl}" style="color:#9b6a1d;font-size:12px;font-weight:600;text-decoration:none;">+ Add deadline to Google Calendar</a>` : ''}
+    </td></tr>`;
+    }
+    html += '</table></td></tr>';
+  }
+  return html;
+}
+
 /**
  * Collect the deadline days (YYYY-MM-DD) of everything this issue lists, for the
- * wall calendar. Featured calls may carry an optional deadlineDate.
+ * wall calendar. Featured calls and list rows carry an optional deadlineDate (one date or a list).
  */
 function issueDeadlineDates(lists) {
   const days = new Set();
   for (const list of lists) {
     for (const o of list || []) {
-      const day = String(o?.deadline_date || o?.deadlineDate || '').slice(0, 10);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(day)) days.add(day);
+      for (const raw of [].concat(o?.deadline_date || o?.deadlineDate || [])) {
+        const day = String(raw).slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(day)) days.add(day);
+      }
     }
   }
   return [...days];
@@ -1004,13 +1147,19 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
     itcOpportunity?.slug,
     ...(FEATURED_CALLS?.items.map(c => c.slug) || []),
   ].filter(Boolean));
-  const filteredOpen = newlyOpen.filter(o => !closingIds.has(o.id) && !featuredOppSlugs.has(o.slug));
-  const filteredAdded = justAdded.filter(o => !closingIds.has(o.id) && !openIds.has(o.id) && !featuredOppSlugs.has(o.slug));
-  const calendarFeature = buildCalendarFeature(CALENDAR_FEATURE, issueDeadlineDates([closingSoon, filteredOpen, filteredAdded, FEATURED_CALLS?.items]));
+  let filteredOpen = newlyOpen.filter(o => !closingIds.has(o.id) && !featuredOppSlugs.has(o.slug));
+  let filteredAdded = justAdded.filter(o => !closingIds.has(o.id) && !openIds.has(o.id) && !featuredOppSlugs.has(o.slug));
+  // Curated lists (LIST_SECTIONS) replace the automatic opportunity sections when set.
+  if (LIST_SECTIONS) { closingSoon = []; newlyOpen = []; justAdded = []; filteredOpen = []; filteredAdded = []; }
+  const calendarFeature = buildCalendarFeature(CALENDAR_FEATURE, issueDeadlineDates([
+    closingSoon, filteredOpen, filteredAdded, FEATURED_CALLS?.items, ...(LIST_SECTIONS || []).map(sec => sec.items),
+  ]));
 
   let sections = buildWritersSpotlightCard(WRITERS_SPOTLIGHT);
 
   sections += buildFeaturedCalls(FEATURED_CALLS);
+  sections += buildListSections(LIST_SECTIONS);
+  sections += buildAiInFilmSection(AI_IN_FILM);
 
   // ── Featured: AFX video spotlight (lead) ──
   sections += buildAfxSpotlightCard(AFX_SPOTLIGHT);
@@ -1174,7 +1323,7 @@ function buildNewsletterHtml({ closingSoon, newlyOpen, justAdded, news, proTip, 
   }
 
   // ── Empty state ──
-  if (!closingSoon.length && !filteredOpen.length && !filteredAdded.length && !news.length) {
+  if (!FEATURED_CALLS && !LIST_SECTIONS && !closingSoon.length && !filteredOpen.length && !filteredAdded.length && !news.length) {
     sections += `
       <tr>
         <td style="padding:24px 16px;font-size:15px;color:#787774;line-height:1.6;">
@@ -1402,6 +1551,21 @@ function buildPlainText({ closingSoon, newlyOpen, justAdded, news, proTip, weekL
     for (const c of FEATURED_CALLS.items) {
       text += `${c.title}\n${c.deadline}\n${c.summary}\n${siteUrl}/opportunities/${c.slug}\n\n`;
     }
+  }
+
+  if (LIST_SECTIONS) {
+    for (const sec of LIST_SECTIONS) {
+      text += `--- ${sec.heading.toUpperCase()} ---\n\n`;
+      for (const it of sec.items) text += `* ${it.title}\n  ${it.note}\n  ${siteUrl}/opportunities/${it.slug}\n`;
+      text += '\n';
+    }
+    closingSoon = []; newlyOpen = []; justAdded = [];
+  }
+
+  if (AI_IN_FILM) {
+    text += `--- ${AI_IN_FILM.heading.toUpperCase()} ---\n${AI_IN_FILM.subtitle}\n\n`;
+    for (const st of AI_IN_FILM.stories) text += `${st.title}\n${st.body}\nWhy it matters: ${st.why}\n${st.url || ''}\n\n`;
+    for (const x of [AI_IN_FILM.tool, AI_IN_FILM.call].filter(Boolean)) text += `${x.label}: ${x.text}\n${x.url || ''}\n\n`;
   }
 
   if (WRITERS_SPOTLIGHT) {
