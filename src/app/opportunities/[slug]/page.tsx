@@ -12,6 +12,8 @@ import GeoIndicator from '@/components/GeoIndicator';
 import OpportunityMarkdown from '@/components/OpportunityMarkdown';
 import ShareButton from '@/components/ShareButton';
 import NewsletterCTA from '@/components/NewsletterCTA';
+import AddToCalendar from '@/components/AddToCalendar';
+import { buildDeadlineEvent, googleCalendarUrl } from '@/lib/calendar';
 
 export const revalidate = 300; // ISR: serve cached HTML, hit Postgres at most once per 5 min
 
@@ -73,6 +75,8 @@ export default async function OpportunityPage({ params }: { params: Promise<{ sl
   const isClosed = opp.application_status === 'closed';
   const deadline = opp.deadline_date ? formatDeadline(opp.deadline_date) : null;
   const applyUrl = getApplyUrl(opp['Apply:']);
+  // Calendar links only while the deadline is still ahead
+  const calendarEvent = !isClosed && deadline && deadline.urgency !== 'passed' ? buildDeadlineEvent(opp) : null;
 
   // Related: same directory category first, then same country — open listings only
   const related = allOpportunities
@@ -277,13 +281,24 @@ export default async function OpportunityPage({ params }: { params: Promise<{ sl
           </section>
         )}
 
-        {/* Calendar Reminder */}
-        {opp['CALENDAR REMINDER:'] && (
-          <div className="flex items-center gap-3 px-5 py-4 rounded-xl border border-line mb-8" style={{ background: 'var(--surface-raised)' }}>
-            <Clock size={16} className="text-accent flex-shrink-0" />
-            <p className="text-sm font-medium" style={{ color: 'var(--foreground-secondary)' }}>
-              {decodeHtmlEntities(opp['CALENDAR REMINDER:'])}
-            </p>
+        {/* Calendar Reminder + Add to calendar */}
+        {(calendarEvent || opp['CALENDAR REMINDER:']) && (
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-5 py-4 rounded-xl border border-line mb-8" style={{ background: 'var(--surface-raised)' }}>
+            <div className="flex items-center gap-3">
+              <Clock size={16} className="text-accent flex-shrink-0" />
+              <p className="text-sm font-medium" style={{ color: 'var(--foreground-secondary)' }}>
+                {opp['CALENDAR REMINDER:']
+                  ? decodeHtmlEntities(opp['CALENDAR REMINDER:'])
+                  : 'Add this deadline to your calendar so it doesn\u2019t slip past.'}
+              </p>
+            </div>
+            {calendarEvent && (
+              <AddToCalendar
+                googleUrl={googleCalendarUrl(calendarEvent)}
+                icsUrl={`/api/calendar/${encodeURIComponent(opp.slug)}.ics`}
+                slug={opp.slug}
+              />
+            )}
           </div>
         )}
 

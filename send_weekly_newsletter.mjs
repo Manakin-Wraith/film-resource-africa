@@ -390,6 +390,36 @@ function trackUrl(url, label = '') {
   return trackingUrl;
 }
 
+/**
+ * Prefilled Google Calendar link for an opportunity's deadline (all-day event on
+ * deadline_date). Mirrors src/lib/calendar.ts; returns '' when there is no usable
+ * future date. Kept short: email clients and Google cap long URLs.
+ */
+function googleCalendarLink(opp) {
+  const day = (opp.deadline_date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return '';
+  const today = new Date().toISOString().split('T')[0];
+  if (day < today) return '';
+  const [y, m, d] = day.split('-').map(Number);
+  const start = day.replace(/-/g, '');
+  const end = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10).replace(/-/g, '');
+  const pageUrl = opp.slug ? `${siteUrl}/opportunities/${opp.slug}` : `${siteUrl}/#directory`;
+  const written = (opp['Next Deadline'] || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const details = [
+    written ? `Deadline: ${truncate(written, 140)}` : null,
+    `Full details and how to apply: ${pageUrl}`,
+    'Always check the official page before applying, as dates can change.',
+    'From Film Resource Africa',
+  ].filter(Boolean).join('\n\n');
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: `Deadline: ${(opp.title || '').trim()}`,
+    dates: `${start}/${end}`,
+    details,
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
 function buildOpportunityRow(opp, tagColor, tagLabel) {
   const today = new Date().toISOString().split('T')[0];
   const isDueToday = opp.deadline_date === today;
@@ -404,6 +434,8 @@ function buildOpportunityRow(opp, tagColor, tagLabel) {
   const linkMatch = applyLink.match(/(https?:\/\/[^\s|]+|[\w.-]+\.[a-z]{2,}[^\s|]*)/i);
   const rawUrl = linkMatch ? (linkMatch[0].startsWith('http') ? linkMatch[0] : `https://${linkMatch[0]}`) : `${siteUrl}/#directory`;
   const url = trackUrl(rawUrl, tagLabel || 'opportunity');
+  const calendarLink = googleCalendarLink(opp);
+  const calendarUrl = calendarLink ? trackUrl(calendarLink, `add_to_calendar_${tagLabel || 'opportunity'}`) : '';
   const tag = tagLabel ? `<span style="display:inline-block;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:${tagColor};background:${tagColor}12;padding:2px 8px;border-radius:4px;margin-right:6px;">${tagLabel}</span>` : '';
 
   return `
@@ -413,6 +445,7 @@ function buildOpportunityRow(opp, tagColor, tagLabel) {
         <br/><a href="${escapeHtml(url)}" style="color:#37352f;font-weight:600;font-size:15px;text-decoration:none;line-height:1.5;">${title}</a>
         ${desc ? `<br/><span style="color:#787774;font-size:13px;line-height:1.5;">${desc}</span>` : ''}
         ${cost && cost !== 'Free' ? `<br/><span style="color:#787774;font-size:12px;">${cost}</span>` : ''}
+        ${calendarUrl ? `<br/><a href="${escapeHtml(calendarUrl)}" style="color:#9b6a1d;font-size:12px;font-weight:600;text-decoration:none;">+ Add deadline to Google Calendar</a>` : ''}
       </td>
     </tr>`;
 }
