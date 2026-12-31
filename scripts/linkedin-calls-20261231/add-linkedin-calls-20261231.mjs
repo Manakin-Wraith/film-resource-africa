@@ -3,6 +3,8 @@
 // Images (Gerhard's rule, 31 Dec 2026): official share image first; else FRA card with the organiser's logo; else plain FRA card.
 // Every image is stored in Storage: directory-logos/opportunities/<slug>.<ext>
 // Dry run unless LIVE=1. A row whose title or slug already exists is skipped, never changed.
+// The general fund listings for Docubox (id 42) and Hot Docs-Blue Ice (ids 13, 338) are separate, undated profiles and are left alone;
+// these are the dated 2026/2027 calls.
 import { readFile } from 'node:fs/promises';
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -20,7 +22,7 @@ async function get(path) {
 
 const rows = [
   {
-    dup: ['title.ilike.*Hot*Docs*', 'slug.ilike.*hot-docs*'],
+    dup: ['slug.eq.hot-docs-2027', 'title.ilike.*Hot Docs 2027*', 'title.ilike.*Hot Docs Festival*'],
     image: { remote: 'https://apos-aka-hotdocs-prod.s3.ca-central-1.amazonaws.com/apos-frontend/releases/002471981165641135/default/modules/theme-default/images/social_share.jpg' },
     row: {
       title: 'Hot Docs 2027 Film Submissions (late deadline)',
@@ -43,7 +45,7 @@ const rows = [
     },
   },
   {
-    dup: ['title.ilike.*Docubox*', 'slug.ilike.*docubox*'],
+    dup: ['slug.eq.docubox-2026-2027-open-call', 'title.ilike.*Docubox 2026*', 'title.ilike.*Docubox*2027*'],
     image: { local: 'out/docubox-2026-2027-open-call.jpg' },
     row: {
       title: 'DOCUBOX 2026/2027 Open Call: Documentary Grants (East Africa only)',
@@ -60,13 +62,13 @@ const rows = [
       'CALENDAR REMINDER:': 'Both Docubox calls close 5 January 2027 at 11:59 PM EAT (10:59 PM SAST).',
       deadline_date: '2027-01-05',
       application_status: 'closing_soon',
-      category: 'FUNDING',
+      category: 'Funds & Grants',
       geo_scope: 'pan_african',
       africa_relevance: 'Documentary fund for filmmakers from Kenya, Tanzania, Uganda, Rwanda, Burundi, Ethiopia and DRC only.',
     },
   },
   {
-    dup: ['title.ilike.*Rapport*', 'slug.ilike.*rapport*'],
+    dup: ['slug.eq.rapport-festival-of-film-2027', 'title.ilike.*Rapport*'],
     image: { remote: 'https://filmfreeway-production-storage-01-connector.filmfreeway.com/festivals/logos/000/038/585/large/logo.jpg?1779675415' },
     row: {
       title: 'Rapport Festival of Film 2027 (late deadline)',
@@ -89,7 +91,7 @@ const rows = [
     },
   },
   {
-    dup: ['title.ilike.*Paralelo*', 'slug.ilike.*paralelo*'],
+    dup: ['slug.eq.paralelo-34-film-festival-2027', 'title.ilike.*Paralelo*'],
     image: { remote: 'https://paralelo34filmfestival.com/wp-content/themes/paralelo34/brand/og-image.jpg' },
     row: {
       title: 'Paralelo 34 Film Festival 2027 (online)',
@@ -112,7 +114,7 @@ const rows = [
     },
   },
   {
-    dup: ['title.ilike.*Upskilling*', 'title.ilike.*AEP*Culture*', 'slug.ilike.*aep-culture*'],
+    dup: ['slug.eq.aep-culture-audiovisual-upskilling-grants', 'title.ilike.*Upskilling*', 'title.ilike.*AEP Culture*Audio*'],
     image: { local: 'out/aep-culture-audiovisual-upskilling-grants.jpg' },
     row: {
       title: 'AEP Culture Audiovisual Career-Ready Upskilling Grants (for organisations)',
@@ -129,13 +131,13 @@ const rows = [
       'CALENDAR REMINDER:': 'Questions by 17 January 2027. Applications close 8 February 2027 at 08:00 Paris time (09:00 SAST).',
       deadline_date: '2027-02-08',
       application_status: 'open',
-      category: 'FUNDING',
+      category: 'Funds & Grants',
       geo_scope: 'pan_african',
       africa_relevance: 'Grants for Sub-Saharan African and European organisations that train audiovisual talent.',
     },
   },
   {
-    dup: ['title.ilike.*Yorkshire*', 'slug.ilike.*yorkshire*'],
+    dup: ['slug.eq.yorkshire-film-festival-2027', 'title.ilike.*Yorkshire*'],
     image: { remote: 'https://filmfreeway-production-storage-01-connector.filmfreeway.com/festivals/logos/000/073/253/large/logo.jpg?1786984062' },
     row: {
       title: 'Yorkshire Film Festival 2027',
