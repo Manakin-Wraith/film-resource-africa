@@ -1,4 +1,4 @@
-name: One-off add ITFFA 2027 listing (31 Dec 2026)
+name: One-off add ITFFA 2027 listing (31 Dec 2026, live)
 on:
   push:
     branches: [fra-add-itffa-20261231]
@@ -14,4 +14,4 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          LIVE: '0'
+          LIVE: '1'
