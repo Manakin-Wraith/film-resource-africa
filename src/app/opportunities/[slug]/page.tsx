@@ -175,6 +175,16 @@ export default async function OpportunityPage({ params }: { params: Promise<{ sl
             {title}
           </h1>
 
+          {calendarEvent && (
+            <div className="mb-5">
+              <AddToCalendar
+                googleUrl={googleCalendarUrl(calendarEvent)}
+                icsUrl={`/api/calendar/${encodeURIComponent(opp.slug)}.ics`}
+                slug={opp.slug}
+              />
+            </div>
+          )}
+
           {opp.member_name && (
             <p className="text-[13px] mb-4 flex items-center gap-1.5" style={{ color: 'var(--foreground-tertiary)' }}>
               <span className="inline-block w-1 h-1 rounded-full bg-primary" />
@@ -281,24 +291,13 @@ export default async function OpportunityPage({ params }: { params: Promise<{ sl
           </section>
         )}
 
-        {/* Calendar Reminder + Add to calendar */}
-        {(calendarEvent || opp['CALENDAR REMINDER:']) && (
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-5 py-4 rounded-xl border border-line mb-8" style={{ background: 'var(--surface-raised)' }}>
-            <div className="flex items-center gap-3">
-              <Clock size={16} className="text-accent flex-shrink-0" />
-              <p className="text-sm font-medium" style={{ color: 'var(--foreground-secondary)' }}>
-                {opp['CALENDAR REMINDER:']
-                  ? decodeHtmlEntities(opp['CALENDAR REMINDER:'])
-                  : 'Add this deadline to your calendar so it doesn\u2019t slip past.'}
-              </p>
-            </div>
-            {calendarEvent && (
-              <AddToCalendar
-                googleUrl={googleCalendarUrl(calendarEvent)}
-                icsUrl={`/api/calendar/${encodeURIComponent(opp.slug)}.ics`}
-                slug={opp.slug}
-              />
-            )}
+        {/* Calendar Reminder */}
+        {opp['CALENDAR REMINDER:'] && (
+          <div className="flex items-center gap-3 px-5 py-4 rounded-xl border border-line mb-8" style={{ background: 'var(--surface-raised)' }}>
+            <Clock size={16} className="text-accent flex-shrink-0" />
+            <p className="text-sm font-medium" style={{ color: 'var(--foreground-secondary)' }}>
+              {decodeHtmlEntities(opp['CALENDAR REMINDER:'])}
+            </p>
           </div>
         )}
 

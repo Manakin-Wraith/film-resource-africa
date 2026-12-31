@@ -41,6 +41,6 @@ export function trackOutboundClick(url: string, context: string) {
 }
 
 // ── Add to calendar click ────────────────────────────────────────────────────
-export function trackAddToCalendar(kind: 'google' | 'ics', slug: string) {
+export function trackAddToCalendar(kind: 'google' | 'apple' | 'outlook', slug: string) {
   track('add_to_calendar', { kind, slug });
 }
